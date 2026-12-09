@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import PptxGenJS from 'pptxgenjs';
 import JSZip from 'jszip';
-import { toBlocks, exportRuns } from './markdown.js';
+import { toBlocks, exportRuns, bare } from './markdown.js';
 import { diagramImages } from './diagram.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -26,7 +26,8 @@ const textRuns = (rs, base = {}) => exportRuns(rs).map((r) => ({
 
 const lines = (s, per = 95) => Math.max(1, Math.ceil(s.length / per));
 
-export async function toPptx(spec, ctx = {}) {
+export async function toPptx(spec0, ctx = {}) {
+  const spec = { ...spec0, title: bare(spec0.title), subtitle: bare(spec0.subtitle), sections: spec0.sections.map((x) => ({ ...x, heading: bare(x.heading) })) };
   const resolve = ctx.image || (() => null);
   let shot = 0;
   const images = await diagramImages(spec, toBlocks, { aspect: 2.2, width: 2400 });

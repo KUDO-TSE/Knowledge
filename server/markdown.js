@@ -111,3 +111,6 @@ export function exportRuns(runs) {
   }
   return out.filter((r) => r.text);
 }
+
+/** Title or subtitle text for an export: [[To confirm: x]] becomes [x], source markers go. */
+export const bare = (t) => (t == null ? t : String(t).replace(/\[\[\s*(?:To confirm\s*:?\s*)?([\s\S]*?)\]\]/gi, '[$1]').replace(/\s*\[S\d+(?:\s*,\s*S\d+)*\]/g, ''));

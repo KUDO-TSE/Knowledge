@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import PDFDocument from 'pdfkit';
-import { toBlocks, exportRuns } from './markdown.js';
+import { toBlocks, exportRuns, bare } from './markdown.js';
 import { diagramImages } from './diagram.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -32,7 +32,8 @@ export function pdfSupports(spec) {
 
 const fit = (img, maxW, maxH) => { let w = maxW; let h = (img.height / img.width) * w; if (h > maxH) { h = maxH; w = (img.width / img.height) * h; } return { w, h }; };
 
-export async function toPdf(spec, ctx = {}) {
+export async function toPdf(spec0, ctx = {}) {
+  const spec = { ...spec0, title: bare(spec0.title), subtitle: bare(spec0.subtitle), sections: spec0.sections.map((x) => ({ ...x, heading: bare(x.heading) })) };
   const resolve = ctx.image || (() => null);
   const diagrams = await diagramImages(spec, toBlocks, { aspect: 1.5, width: 2000 });
   const one = isOnePager(spec);
@@ -152,7 +153,7 @@ export async function toPdf(spec, ctx = {}) {
       }
       let used = h + (img.transparent || img.kind === 'diagram' ? 4 : 10);
       if (caption) {
-        doc.font('R').fontSize(8.3).fillColor(K.muted).text(caption, x, y + used, { width: Math.max(w, 160), align: w > 200 ? 'center' : 'left' });
+        doc.font('R').fontSize(8.3).fillColor(K.muted).text(caption, x, y + used, { width: Math.max(w, 160), align: w > 200 ? 'center' : 'left', height: 40, ellipsis: true });
         used = doc.y - y;
       }
       return used;
@@ -172,19 +173,22 @@ export async function toPdf(spec, ctx = {}) {
             const iw = col.w * 0.46; const lw = col.w - iw - 22;
             let cap = Math.min(maxH(img), 240);
             const avail = bottom() - doc.y - 20;
-            if (one && avail > 110 && avail < cap + 16) cap = avail - 16; // one-pagers shrink the picture to stay on the page
+            if (one && avail > 110 && avail < cap + 46) cap = avail - 46; // one-pagers shrink the picture to stay on the page
             const size = fit(img, iw, cap);
-            const listH = next.items.reduce((s, it) => s + heightOf(stripBox(it.runs).runs, lw - 14) + 3, 0);
-            ensure(Math.max(size.h + 16, Math.min(listH, usable * 0.5)));
+            const listH = next.items.reduce((sum, it) => sum + heightOf(stripBox(it.runs).runs, lw - 14) + 3, 0);
+            const capH = b.caption ? doc.font('R').fontSize(8.3).heightOfString(b.caption, { width: Math.max(size.w, 160) }) + 2 : 0;
+            const leftH = size.h + 10 + capH;
+            ensure(Math.max(leftH, Math.min(listH, usable * 0.5)) + 6);
             const y = doc.y;
-            const used = picture(img, col.x, y, size.w, size.h, b.caption);
-            doc.y = y + Math.max(0, (Math.min(used, 260) - listH) / 2 - 6);
-            list(next, { x: col.x + iw + 22, w: lw });
-            doc.y = Math.max(doc.y, y + used) + 10;
+            picture(img, col.x, y, size.w, size.h, b.caption);
+            doc.y = y + Math.max(0, (leftH - listH) / 2 - 4);
+            const lx = col.x + Math.min(iw, Math.max(size.w, 160)) + 26; // a narrow picture pulls the list closer
+            list(next, { x: lx, w: col.x + col.w - lx });
+            doc.y = Math.max(doc.y, y + leftH) + 10;
             k++;
           } else {
             const size = fit(img, col.w * (img.kind === 'portrait' ? 0.45 : 1), maxH(img));
-            ensure(size.h + (b.caption ? 26 : 12));
+            ensure(size.h + (b.caption ? 12 + doc.font('R').fontSize(8.3).heightOfString(b.caption, { width: Math.max(size.w, 160) }) : 12));
             const y = doc.y;
             doc.y = y + picture(img, col.x + (col.w - size.w) / 2, y, size.w, size.h, b.caption) + 10;
           }
@@ -288,7 +292,11 @@ export async function toPdf(spec, ctx = {}) {
       }
       // Keep the heading with the start of its section.
       const first = s.blocks[0]; let need = 90;
-      if (first?.type === 'image') { const img = resolve(first.ref); const side = s.blocks[1]?.type === 'list' && img?.kind !== 'diagram'; if (img) need = side && one ? 175 : fit(img, side ? W * 0.46 : W, side ? Math.min(maxH(img), 240) : maxH(img)).h + 60; } else if (first?.type === 'diagram') { const img = diagrams.get(first.raw); need = fit(img, W, usable * 0.7).h + 50; }
+      if (first?.type === 'image') { const img = resolve(first.ref); const side = s.blocks[1]?.type === 'list' && img?.kind !== 'diagram'; if (img) {
+        const full = fit(img, side ? W * 0.46 : W, side ? Math.min(maxH(img), 240) : maxH(img)).h + (first.caption ? 34 : 14) + 50;
+        const room = bottom() - doc.y - 50;
+        need = side && one && room >= 150 ? Math.min(full, room) : full; // a one-pager shrinks the picture rather than leave a gap
+      } } else if (first?.type === 'diagram') { const img = diagrams.get(first.raw); need = fit(img, W, usable * 0.7).h + 50; }
       ensure(Math.min(need, usable));
       if (i && doc.y > M.top + 10) {
         if (one) { doc.moveTo(M.left, doc.y + 2).lineTo(M.left + W, doc.y + 2).lineWidth(0.6).stroke(K.line); doc.y += 14; } else doc.moveDown(0.7);

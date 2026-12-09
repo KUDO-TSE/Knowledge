@@ -8,7 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
-import { toBlocks, exportRuns } from './markdown.js';
+import { toBlocks, exportRuns, bare } from './markdown.js';
 import { diagramImages } from './diagram.js';
 import { hasCover } from './export-pdf.js';
 
@@ -141,7 +141,8 @@ function obfuscate(font, guid) {
   return out;
 }
 
-export async function toDocx(spec, opts = {}) {
+export async function toDocx(spec0, opts = {}) {
+  const spec = { ...spec0, title: bare(spec0.title), subtitle: bare(spec0.subtitle), sections: spec0.sections.map((x) => ({ ...x, heading: bare(x.heading) })) };
   const zip = await JSZip.loadAsync(TEMPLATE);
   const ctx = { resolve: opts.image || (() => null), images: await diagramImages(spec, toBlocks, { aspect: 1.5, width: 2000 }), imageCount: 0, media: [], rels: [], nums: [], bulletNum: 9001, nextNum: 9002 };
   ctx.nums.push('<w:num w:numId="9001"><w:abstractNumId w:val="9001"/></w:num>');
