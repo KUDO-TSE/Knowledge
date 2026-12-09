@@ -52,7 +52,7 @@ test('retrieval finds the onsite course for a Mobile Link request', () => {
 });
 
 test('writing guard removes em dashes and the internal Mobile Link name', () => {
-  assert.equal(_clean({ a: ['Use the WebLink — always'] }).a[0], 'Use the Mobile Link, always');
+  assert.equal(_clean({ a: ['Use the WebLink \u2014 always'] }).a[0], 'Use the Mobile Link, always');
 });
 
 test('exports build valid files', async () => {

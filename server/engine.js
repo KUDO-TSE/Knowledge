@@ -143,7 +143,7 @@ export async function rewriteSection({ spec, index, instruction, sources, prompt
 
 // Last guard on the writing rules the model sometimes slips on.
 function clean(x) {
-  const fix = (t) => String(t ?? '').replace(/\s*—\s*/g, ', ').replace(/\bWebLink\b/g, 'Mobile Link').replace(/\bKudo\b/g, 'KUDO');
+  const fix = (t) => String(t ?? '').replace(/\s*\u2014\s*/g, ', ').replace(/\bWebLink\b/g, 'Mobile Link').replace(/\bKudo\b/g, 'KUDO');
   if (typeof x === 'string') return fix(x);
   if (Array.isArray(x)) return x.map(clean);
   if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, clean(v)]));
