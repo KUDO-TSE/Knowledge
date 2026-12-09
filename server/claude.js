@@ -19,17 +19,19 @@ export async function callTool({ model, system, content, tool, maxTokens = 16000
     headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify({
       model, max_tokens: maxTokens, stream: true, system,
-      tools: [tool], tool_choice: { type: 'tool', name: tool.name },
-      messages: [{ role: 'user', content }],
+      // Recent models refuse a forced tool_choice, so the tool is offered and the message asks for it.
+      tools: [tool], tool_choice: { type: 'auto' },
+      messages: [{ role: 'user', content: [...(typeof content === 'string' ? [{ type: 'text', text: content }] : content), { type: 'text', text: `Answer with one call to the ${tool.name} tool and nothing else.` }] }],
     }),
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!r.ok) {
     const body = await r.text().catch(() => '');
     console.error(`Claude API ${r.status}: ${body.slice(0, 400)}`);
+    if (r.status === 401) throw fail('The Claude API key in Railway is not valid.');
     throw fail(r.status === 429 || r.status === 529 ? 'Claude is busy right now. Try again in a minute.' : `Claude could not write this (error ${r.status}).`);
   }
-  let json = ''; let stop = null; let buf = '';
+  let json = ''; let text = ''; let stop = null; let buf = '';
   const dec = new TextDecoder();
   for await (const chunk of r.body) {
     buf += dec.decode(chunk, { stream: true });
@@ -40,10 +42,13 @@ export async function callTool({ model, system, content, tool, maxTokens = 16000
       if (!data) continue;
       let ev; try { ev = JSON.parse(data.slice(6)); } catch { continue; }
       if (ev.type === 'content_block_delta' && ev.delta?.type === 'input_json_delta') json += ev.delta.partial_json;
+      else if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') text += ev.delta.text;
       else if (ev.type === 'message_delta' && ev.delta?.stop_reason) stop = ev.delta.stop_reason;
       else if (ev.type === 'error') throw fail(`Claude stopped: ${ev.error?.message || 'unknown error'}`);
     }
   }
   if (stop === 'max_tokens') throw fail('The document was too long to finish in one go. Ask for a shorter document or split it.');
-  try { return JSON.parse(json); } catch { throw fail('Claude returned an answer that could not be read. Try again.'); }
+  // Normally the tool input; if the model answered in plain text instead, take the JSON object it wrote.
+  const raw = json || (text.match(/\{[\s\S]*\}/) || [''])[0];
+  try { return JSON.parse(raw); } catch { console.error(`Unreadable answer (stop: ${stop}): ${text.slice(0, 300)}`); throw fail('Claude returned an answer that could not be read. Try again.'); }
 }

@@ -8,7 +8,7 @@ globalThis.fetch = async (url, init) => {
   if (!String(url).startsWith('https://api.anthropic.com/')) return real(url, init);
   const body = JSON.parse(init.body);
   calls.push(body);
-  const tool = body.tool_choice.name;
+  const tool = body.tools[0].name;
   const input = tool === 'plan_document'
     ? { doc_type: 'Technical guideline', title: 'Captions on a room screen with OBS', language: 'English', audience: 'Venue AV technicians', client_facing: true, formats: ['docx', 'pdf'], search_queries: ['OBS captions', 'Mobile Link QR code'], questions: process.env.MOCK_NO_QUESTIONS ? [] : [{ id: 'q1', question: 'How many screens in the room?', options: ['One', 'Two', 'Three or more'] }], outline: ['Purpose', 'Setup'] }
     : tool === 'write_document' ? SPEC
