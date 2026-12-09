@@ -44,6 +44,13 @@ export function fixedPassages() {
       for (const text of split(part, 2200)) out.push({ origin: 'KUDO course', title: `${course}: ${head}`, text });
     }
   }
+  // KUDO collateral: guides, specifications and one-pagers from the Marketing & Product workspace and the team.
+  const refs = path.join(DATA, 'references');
+  for (const f of fs.existsSync(refs) ? fs.readdirSync(refs).filter((x) => x.endsWith('.md')).sort() : []) {
+    const md = fs.readFileSync(path.join(refs, f), 'utf8');
+    const title = (md.match(/^#\s+(.+)$/m) || [, f])[1].trim();
+    split(md.replace(/^#.*\n/, ''), 2000).forEach((text, i) => out.push({ origin: 'KUDO collateral', title: `${title}${i ? ` (part ${i + 1})` : ''}`, text }));
+  }
   try {
     const a = JSON.parse(fs.readFileSync(path.join(DATA, 'academy.json'), 'utf8'));
     for (const c of a.chunks) out.push({ origin: 'KUDO Academy lesson', title: c.title, text: c.text });
@@ -53,6 +60,7 @@ export function fixedPassages() {
 }
 
 export const confirmedFacts = () => fs.readFileSync(path.join(DATA, 'confirmed-facts.md'), 'utf8');
+export const brandGuide = () => fs.readFileSync(path.join(DATA, 'brand.md'), 'utf8');
 
 /** BM25 ranking of passages for a set of queries. Returns passages with a score, best first. */
 export function rank(passages, queries) {
@@ -120,8 +128,11 @@ export async function gather({ queries, files = [], budget = 60000 }) {
   for (const p of ranked) {
     if (picked.length >= 28) break;
     // The Academy lessons and the course files often share a title: keep the best passage of each title only.
-    if (perTitle.has(p.title)) continue;
-    if (add(p, 5000)) perTitle.set(p.title, 1);
+    // A long library document may give two passages.
+    const cap = p.origin.startsWith('Library') ? 2 : 1;
+    if ((perTitle.get(p.title.replace(/ \(part \d+\)$/, '')) || 0) >= cap) continue;
+    const key = p.title.replace(/ \(part \d+\)$/, '');
+    if (add(p, 5000)) perTitle.set(key, (perTitle.get(key) || 0) + 1);
   }
   return picked.map((p, i) => ({ id: `S${i + 1}`, origin: p.origin, title: p.title, url: p.url || null, text: p.text }));
 }

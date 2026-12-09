@@ -58,7 +58,8 @@ function listItems(t, level, ordered, out) {
     const textTokens = []; const nested = [];
     for (const c of it.tokens) (c.type === 'list' ? nested : textTokens).push(c);
     const runs = inline(textTokens.flatMap((c) => (c.type === 'text' || c.type === 'paragraph' ? (c.tokens || [c]) : [c])));
-    out.push({ runs, level, n: (Number(t.start) || 1) + i, ordered });
+    if (it.task) runs.unshift({ text: it.checked ? '\u2611 ' : '\u2610 ' });
+    out.push({ runs, level, n: (Number(t.start) || 1) + i, ordered, task: !!it.task });
     for (const n of nested) listItems(n, level + 1, n.ordered, out);
   });
 }

@@ -1,121 +1,141 @@
-// Word export, in the KUDO corporate style (A4, Arial, navy headings, KUDO logo in the header).
+// Word export built on KUDO's own "Document template 2026" (Marketing & Product workspace, Monday): its cover page,
+// page backgrounds, footer, embedded Plus Jakarta Sans and styles stay untouched. Only the body is written here, with the
+// template's style names (Title, Subtitle, Heading1, Heading2, TableGrid), so the file looks like any KUDO document.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  AlignmentType, BorderStyle, Document, Footer, Header, HeadingLevel, ImageRun, LevelFormat, Packer, PageNumber,
-  Paragraph, ShadingType, LineRuleType, Table, TableCell, TableRow, TextRun, WidthType, ExternalHyperlink,
-} from 'docx';
+import JSZip from 'jszip';
 import { toBlocks, exportRuns } from './markdown.js';
 import { diagramImages } from './diagram.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const LOGO = fs.readFileSync(path.join(ROOT, 'public', 'kudo-logo-navy.png'));
-const C = { navy: '11374F', blue: '1B5C84', sky: '48A1D8', coral: 'DB6539', grey: '5B6B78', line: 'C9D3DB', tint: 'F3F8FC', amber: 'FFF1C2', amberInk: '7A5A00', warn: 'FBE6DC' };
-const FONT = 'Arial';
-const CONTENT_W = 9026; // A4 width minus 1 inch margins, in DXA
+const TEMPLATE = fs.readFileSync(path.join(ROOT, 'server', 'assets', 'KUDO_Document_Template_2026.docx'));
+const C = { slate: '4C607B', body: '6B7280', ink: '231F20', blue: 'C8E2F3', pink: 'FBC2C4', yellow: 'FDEEC3', grey: '9CAAB3', link: '19697F' };
+const CONTENT_W = 11160; // twips between the template's margins
+const MAX_IMG_EMU = 6858000; // 7.5 in
 
-const runs = (rs, base = {}) => exportRuns(rs).flatMap((r) => {
-  const parts = r.text.split('\n');
-  return parts.map((t, i) => {
-    const opt = { text: r.confirm ? `[${t}]` : t, font: r.code ? 'Consolas' : FONT, bold: base.bold || r.bold || r.confirm, italics: r.italic, color: r.confirm ? C.amberInk : base.color, size: base.size, break: i ? 1 : undefined };
-    if (r.confirm) opt.shading = { type: ShadingType.CLEAR, color: 'auto', fill: C.amber };
-    const run = new TextRun(opt);
-    return r.link && /^https?:/.test(r.link) ? new ExternalHyperlink({ link: r.link, children: [new TextRun({ ...opt, color: C.blue, underline: {} })] }) : run;
-  });
-});
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-function diagramImage(raw, ctx) {
-  const { png, width, height } = ctx.images.get(raw);
-  let w = 600; let h = Math.round((height / width) * w);
-  if (h > 560) { w = Math.round((width / height) * 560); h = 560; } // keeps the heading and the drawing on one page
-  return new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 120, after: 200 }, children: [new ImageRun({ type: 'png', data: png, transformation: { width: w, height: h } })] });
+function runs(rs, base = {}) {
+  return exportRuns(rs).map((r) => {
+    const pr = [];
+    if (r.code) pr.push('<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>');
+    if (base.bold || r.bold || r.confirm) pr.push('<w:b/><w:bCs/>');
+    if (r.italic) pr.push('<w:i/><w:iCs/>');
+    const color = r.link ? C.link : base.color;
+    if (color) pr.push(`<w:color w:val="${color}"/>`);
+    if (base.size) pr.push(`<w:sz w:val="${base.size}"/><w:szCs w:val="${base.size}"/>`);
+    if (r.confirm) pr.push('<w:highlight w:val="yellow"/>');
+    if (r.link) pr.push('<w:u w:val="single"/>');
+    const text = r.confirm ? `[${r.text}]` : r.text;
+    const parts = text.split('\n').map((t) => `<w:t xml:space="preserve">${esc(t)}</w:t>`).join('<w:br/>');
+    return `<w:r>${pr.length ? `<w:rPr>${pr.join('')}</w:rPr>` : ''}${parts}</w:r>`;
+  }).join('');
 }
+
+const para = (inner, { style, pPr = '' } = {}) => `<w:p><w:pPr>${style ? `<w:pStyle w:val="${style}"/>` : ''}${/^Heading/.test(style || '') ? '<w:keepNext/>' : ''}${pPr}</w:pPr>${inner}</w:p>`;
+const pageBreak = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
 
 function table(b) {
   const cols = Math.max(b.header.length, ...b.rows.map((r) => r.length));
-  const widths = Array.from({ length: cols }, () => Math.floor(CONTENT_W / cols));
-  widths[cols - 1] += CONTENT_W - widths.reduce((a, x) => a + x, 0);
-  const border = { style: BorderStyle.SINGLE, size: 4, color: C.line };
-  const cell = (rs, i, head) => new TableCell({
-    width: { size: widths[i], type: WidthType.DXA },
-    shading: head ? { type: ShadingType.CLEAR, color: 'auto', fill: C.navy } : undefined,
-    margins: { top: 80, bottom: 80, left: 110, right: 110 },
-    borders: { top: border, bottom: border, left: border, right: border },
-    children: [new Paragraph({ children: runs(rs || [], head ? { bold: true, color: 'FFFFFF', size: 19 } : { size: 19 }) })],
-  });
-  return new Table({
-    width: { size: CONTENT_W, type: WidthType.DXA }, columnWidths: widths,
-    rows: [new TableRow({ tableHeader: true, children: Array.from({ length: cols }, (_, i) => cell(b.header[i], i, true)) }),
-      ...b.rows.map((r) => new TableRow({ cantSplit: true, children: Array.from({ length: cols }, (_, i) => cell(r[i], i, false)) }))],
-  });
+  const w = Math.floor(CONTENT_W / cols);
+  const border = `<w:top w:val="single" w:sz="4" w:color="${C.grey}"/><w:left w:val="single" w:sz="4" w:color="${C.grey}"/><w:bottom w:val="single" w:sz="4" w:color="${C.grey}"/><w:right w:val="single" w:sz="4" w:color="${C.grey}"/>`;
+  const cell = (rs, head) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/><w:tcBorders>${border}</w:tcBorders>${head ? `<w:shd w:val="clear" w:color="auto" w:fill="${C.blue}"/>` : ''}<w:tcMar><w:top w:w="70" w:type="dxa"/><w:bottom w:w="70" w:type="dxa"/></w:tcMar></w:tcPr>${para(runs(rs || [], head ? { bold: true, color: C.slate, size: 20 } : { size: 20 }), { pPr: '<w:spacing w:after="0"/>' })}</w:tc>`;
+  const row = (r, head) => `<w:tr>${head ? '<w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>' : '<w:trPr><w:cantSplit/></w:trPr>'}${Array.from({ length: cols }, (_, i) => cell(r[i], head)).join('')}</w:tr>`;
+  return `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="${w * cols}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${Array.from({ length: cols }, () => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${row(b.header, true)}${b.rows.map((r) => row(r, false)).join('')}</w:tbl>${para('', { pPr: '<w:spacing w:after="120"/>' })}`;
 }
 
-function blocks(list, out, ctx) {
-  for (const b of list) {
-    if (b.type === 'heading') out.push(new Paragraph({ heading: HeadingLevel.HEADING_3, children: runs(b.runs) }));
-    else if (b.type === 'para') out.push(new Paragraph({ spacing: { after: 140 }, children: runs(b.runs) }));
-    else if (b.type === 'list') {
-      const ref = b.ordered ? `num${ctx.lists++}` : 'bullets';
-      if (b.ordered) ctx.numbering.push(numbered(ref));
-      for (const it of b.items) out.push(new Paragraph({ numbering: { reference: it.ordered ? ref : 'bullets', level: Math.min(it.level, 2) }, spacing: { after: 80 }, children: runs(it.runs) }));
-    } else if (b.type === 'table') { out.push(table(b)); out.push(new Paragraph({ spacing: { after: 120 }, children: [] })); } else if (b.type === 'callout') {
+function image(ctx, raw) {
+  const { png, width, height } = ctx.images.get(raw);
+  const n = ++ctx.imageCount;
+  const name = `kk_diagram${n}.png`;
+  ctx.media.push({ name, png });
+  const rid = `rIdKK${n}`;
+  ctx.rels.push(`<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${name}"/>`);
+  let cx = MAX_IMG_EMU; let cy = Math.round((height / width) * cx);
+  const maxH = 7772400; // 8.5 in keeps a heading and its drawing together
+  if (cy > maxH) { cx = Math.round((width / height) * maxH); cy = maxH; }
+  const id = 5000 + n;
+  return `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="120" w:after="200"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Diagram ${n}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+}
+
+function list(ctx, b) {
+  let numId = ctx.bulletNum;
+  if (b.ordered) { numId = ctx.nextNum++; ctx.nums.push(`<w:num w:numId="${numId}"><w:abstractNumId w:val="9002"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num>`); }
+  return b.items.map((it) => {
+    const id = it.ordered ? numId : ctx.bulletNum;
+    const lvl = Math.min(it.level, 2);
+    return para(runs(it.runs), { style: 'ListParagraph', pPr: `${it.task ? `<w:ind w:left="${360 + lvl * 360}"/>` : `<w:numPr><w:ilvl w:val="${lvl}"/><w:numId w:val="${id}"/></w:numPr>`}<w:spacing w:after="80"/>` });
+  }).join('');
+}
+
+function blocks(ctx, list_) {
+  return list_.map((b) => {
+    if (b.type === 'heading') return para(runs(b.runs), { style: 'Heading2' });
+    if (b.type === 'para') return para(runs(b.runs));
+    if (b.type === 'list') return list(ctx, b);
+    if (b.type === 'table') return table(b);
+    if (b.type === 'diagram') return image(ctx, b.raw);
+    if (b.type === 'code') return b.text.split('\n').map((l) => para(runs([{ text: l || ' ', code: true }]), { pPr: '<w:spacing w:after="0"/>' })).join('');
+    if (b.type === 'callout') {
       const warn = b.variant === 'warning';
+      const fill = warn ? C.pink : b.variant === 'tip' ? C.yellow : C.blue;
       const label = { note: 'Note', tip: 'Tip', warning: 'Warning' }[b.variant] || 'Note';
-      b.blocks.forEach((x, i) => {
-        if (x.type !== 'para' && x.type !== 'list') return;
-        const rs = x.type === 'para' ? x.runs : x.items.flatMap((it) => [{ text: '• ' }, ...it.runs, { text: '\n' }]);
-        out.push(new Paragraph({
-          shading: { type: ShadingType.CLEAR, color: 'auto', fill: warn ? C.warn : C.tint },
-          border: { left: { style: BorderStyle.SINGLE, size: 24, color: warn ? C.coral : C.sky, space: 8 } },
-          indent: { left: 160, right: 160 }, spacing: { before: i ? 0 : 120, after: 160 },
-          children: [...(i ? [] : [new TextRun({ text: `${label}: `, bold: true, font: FONT, color: warn ? C.coral : C.blue })]), ...runs(rs)],
-        }));
-      });
-    } else if (b.type === 'diagram') out.push(diagramImage(b.raw, ctx));
-    else if (b.type === 'code') b.text.split('\n').forEach((l) => out.push(new Paragraph({ shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F4F5F7' }, children: [new TextRun({ text: l || ' ', font: 'Consolas', size: 18 })] })));
-  }
+      const ps = b.blocks.filter((x) => x.type === 'para' || x.type === 'list');
+      return ps.map((x, i) => {
+        const rs = x.type === 'para' ? x.runs : x.items.flatMap((it, k) => [...(k ? [{ text: '\n' }] : []), { text: '• ' }, ...it.runs]);
+        const lead = i ? '' : runs([{ text: `${label}: `, bold: true }], { color: C.ink });
+        return para(lead + runs(rs, { color: C.ink }), { pPr: `<w:pBdr><w:left w:val="single" w:sz="24" w:space="8" w:color="${C.ink}"/></w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="${fill}"/><w:spacing w:before="${i ? 0 : 120}" w:after="${i === ps.length - 1 ? 200 : 0}"/><w:ind w:left="200" w:right="200"/>` });
+      }).join('');
+    }
+    return '';
+  }).join('');
 }
 
-const numbered = (reference) => ({ reference, levels: [0, 1, 2].map((level) => ({ level, format: [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN][level], text: `%${level + 1}.`, alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 400 + level * 360, hanging: 320 } } } })) });
+const NUMBERING = `<w:abstractNum w:abstractNumId="9001"><w:multiLevelType w:val="hybridMultilevel"/>${[0, 1, 2].map((l) => `<w:lvl w:ilvl="${l}"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="${['•', '–', '◦'][l]}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${400 + l * 360}" w:hanging="280"/></w:pPr><w:rPr><w:color w:val="${C.slate}"/></w:rPr></w:lvl>`).join('')}</w:abstractNum><w:abstractNum w:abstractNumId="9002"><w:multiLevelType w:val="hybridMultilevel"/>${[0, 1, 2].map((l) => `<w:lvl w:ilvl="${l}"><w:start w:val="1"/><w:numFmt w:val="${['decimal', 'lowerLetter', 'lowerRoman'][l]}"/><w:lvlText w:val="%${l + 1}."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${400 + l * 360}" w:hanging="320"/></w:pPr><w:rPr><w:b/><w:color w:val="${C.slate}"/></w:rPr></w:lvl>`).join('')}</w:abstractNum>`;
 
 export async function toDocx(spec) {
-  const ctx = { lists: 0, numbering: [], images: await diagramImages(spec, toBlocks, { aspect: 1.5, width: 2000 }) };
-  const body = [];
-  body.push(new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: spec.title })] }));
-  if (spec.subtitle) body.push(new Paragraph({ spacing: { after: 120 }, children: [new TextRun({ text: spec.subtitle, color: C.grey, size: 26, font: FONT })] }));
-  body.push(new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 12, color: C.sky, space: 6 } }, spacing: { after: 240 }, children: [new TextRun({ text: `${spec.doc_type || 'Document'}  |  ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`, color: C.grey, size: 18, font: FONT })] }));
-  for (const s of spec.sections) {
-    body.push(new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun({ text: s.heading })] }));
-    blocks(toBlocks(s.markdown), body, ctx);
+  const zip = await JSZip.loadAsync(TEMPLATE);
+  const ctx = { images: await diagramImages(spec, toBlocks, { aspect: 1.5, width: 2000 }), imageCount: 0, media: [], rels: [], nums: [], bulletNum: 9001, nextNum: 9002 };
+  ctx.nums.push('<w:num w:numId="9001"><w:abstractNumId w:val="9001"/></w:num>');
+
+  const date = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+  let body = para(runs([{ text: spec.title }]), { style: 'Title' });
+  if (spec.subtitle) body += para(runs([{ text: spec.subtitle }]), { style: 'Subtitle' });
+  body += para(runs([{ text: `${spec.doc_type || 'Document'}  |  ${date}` }], { size: 22 }), { style: 'Subtitle' });
+  body += pageBreak;
+  const toc = spec.sections.length >= 6;
+  if (toc) {
+    body += para(runs([{ text: 'Contents' }]), { style: 'Heading1' });
+    body += `<w:p><w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o "1-1" \\h \\z \\u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${spec.sections.map((s, i) => `${i ? '<w:r><w:br/></w:r>' : ''}<w:r><w:t xml:space="preserve">${esc(s.heading)}</w:t></w:r>`).join('')}<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`;
+    body += pageBreak;
   }
-  const heading = (size, color, before, after) => ({ run: { font: FONT, size, bold: true, color }, paragraph: { spacing: { before, after, line: 264, lineRule: LineRuleType.AUTO }, keepNext: true, keepLines: true } });
-  const doc = new Document({
-    creator: 'KUDO Knowledge', title: spec.title,
-    styles: {
-      default: { document: { run: { font: FONT, size: 21, color: '222B33' }, paragraph: { spacing: { line: 288, lineRule: LineRuleType.AUTO } } } },
-      paragraphStyles: [
-        { id: 'Title', name: 'Title', basedOn: 'Normal', next: 'Normal', ...heading(44, C.navy, 0, 80) },
-        { id: 'Heading1', name: 'Heading 1', basedOn: 'Normal', next: 'Normal', quickFormat: true, ...heading(30, C.navy, 320, 120) },
-        { id: 'Heading2', name: 'Heading 2', basedOn: 'Normal', next: 'Normal', quickFormat: true, ...heading(25, C.blue, 240, 100) },
-        { id: 'Heading3', name: 'Heading 3', basedOn: 'Normal', next: 'Normal', quickFormat: true, ...heading(22, C.blue, 200, 80) },
-      ],
-    },
-    numbering: {
-      config: [
-        { reference: 'bullets', levels: [0, 1, 2].map((level) => ({ level, format: LevelFormat.BULLET, text: ['•', '–', '◦'][level], alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 400 + level * 360, hanging: 280 } } } })) },
-        ...ctx.numbering,
-      ],
-    },
-    sections: [{
-      properties: { page: { margin: { top: 1500, bottom: 1200, left: 1440, right: 1440, header: 700, footer: 560 } } },
-      headers: { default: new Header({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new ImageRun({ type: 'png', data: LOGO, transformation: { width: 84, height: 25 } })] })] }) },
-      footers: { default: new Footer({ children: [new Paragraph({ border: { top: { style: BorderStyle.SINGLE, size: 4, color: C.line, space: 6 } }, children: [
-        new TextRun({ text: 'Generated with KUDO Knowledge', color: C.grey, size: 16, font: FONT }),
-        new TextRun({ children: ['\tPage ', PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES], color: C.grey, size: 16, font: FONT }),
-      ], tabStops: [{ type: 'right', position: CONTENT_W }] })] }) },
-      children: body,
-    }],
-  });
-  return Packer.toBuffer(doc);
+  for (const s of spec.sections) {
+    body += para(runs([{ text: s.heading }]), { style: 'Heading1' });
+    body += blocks(ctx, toBlocks(s.markdown));
+  }
+
+  // Swap the template's sample body for ours, keeping its section settings (cover, backgrounds, footer, margins).
+  const docXml = await zip.file('word/document.xml').async('string');
+  const start = docXml.indexOf('<w:body>') + '<w:body>'.length;
+  const sect = docXml.lastIndexOf('<w:sectPr');
+  zip.file('word/document.xml', docXml.slice(0, start) + body + docXml.slice(sect));
+
+  let numXml = await zip.file('word/numbering.xml').async('string');
+  const firstNum = numXml.indexOf('<w:num ');
+  numXml = `${numXml.slice(0, firstNum)}${NUMBERING}${numXml.slice(firstNum)}`.replace('</w:numbering>', `${ctx.nums.join('')}</w:numbering>`);
+  zip.file('word/numbering.xml', numXml);
+
+  if (ctx.rels.length) {
+    const relXml = await zip.file('word/_rels/document.xml.rels').async('string');
+    zip.file('word/_rels/document.xml.rels', relXml.replace('</Relationships>', `${ctx.rels.join('')}</Relationships>`));
+    for (const m of ctx.media) zip.file(`word/media/${m.name}`, m.png);
+  }
+  if (toc) {
+    const set = await zip.file('word/settings.xml').async('string');
+    if (!set.includes('w:updateFields')) zip.file('word/settings.xml', set.replace(/(<w:zoom [^>]*\/>)/, '$1<w:updateFields w:val="true"/>'));
+  }
+  const core = zip.file('docProps/core.xml');
+  if (core) zip.file('docProps/core.xml', (await core.async('string')).replace(/<dc:title>[\s\S]*?<\/dc:title>/, `<dc:title>${esc(spec.title)}</dc:title>`));
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }

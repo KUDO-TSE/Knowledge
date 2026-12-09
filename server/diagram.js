@@ -6,19 +6,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const FONT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fonts');
-const FONTS = ['Nunito-Regular.ttf', 'Nunito-Bold.ttf', 'Nunito-ExtraBold.ttf'].map((f) => path.join(FONT_DIR, f));
+const FONTS = ['PJS-Regular.ttf', 'PJS-SemiBold.ttf', 'PJS-Bold.ttf', 'PJS-ExtraBold.ttf'].map((f) => path.join(FONT_DIR, f));
 
-export const BRAND = { navy: '#11374F', blue: '#1B5C84', sky: '#48A1D8', coral: '#DB6539', amber: '#F8C63F', green: '#1F7A4D', grey: '#5B6B78', line: '#C9D3DB', tint: '#F3F8FC' };
+// KUDO brand palette (Brand Guidelines): primaries for links, pastels for boxes, black outlines like the KUDO icons.
+export const BRAND = { navy: '#11374F', blue: '#1B5C84', sky: '#48A1D8', coral: '#DB6539', amber: '#F8C63F', green: '#1F7A4D', grey: '#5B6B78', line: '#C9D3DB', tint: '#F3F8FC', ink: '#231F20', slate: '#4C607B', body: '#6B7280' };
 
 const EDGE = {
   audio: { color: BRAND.coral, name: 'Audio' },
   video: { color: BRAND.blue, name: 'Video' },
   network: { color: BRAND.sky, name: 'Network / internet' },
   data: { color: BRAND.navy, name: 'Data', dash: '6 4' },
-  control: { color: BRAND.grey, name: 'Control', dash: '2 4' },
+  control: { color: '#9CAAB3', name: 'Control', dash: '2 4' },
 };
 const KIND = {
-  device: BRAND.navy, computer: BRAND.blue, cloud: BRAND.sky, people: BRAND.green, screen: BRAND.coral, network: BRAND.sky, service: BRAND.amber,
+  device: '#C8E2F3', computer: '#FDEEC3', cloud: '#CAE0CD', people: '#FBC2C4', screen: '#F7D7B4', network: '#DCBFD4', service: '#FDEEC3',
 };
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -123,14 +124,14 @@ async function draw(spec) {
   const legendH = kinds.length ? 40 : 0;
   const W = Math.max(res.width, 420); const H = res.height + titleH + legendH;
   const out = [];
-  out.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="Nunito, Arial, sans-serif">`);
+  out.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="Plus Jakarta Sans, Arial, sans-serif">`);
   out.push(`<rect width="${W}" height="${H}" fill="#FFFFFF"/>`);
   out.push(`<defs>${Object.entries(EDGE).map(([k, v]) => `<marker id="end-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${v.color}"/></marker><marker id="start-${k}" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" fill="${v.color}"/></marker>`).join('')}</defs>`);
-  if (spec.title) out.push(`<text x="24" y="28" font-size="18" font-weight="800" fill="${BRAND.navy}">${esc(spec.title)}</text>`);
+  if (spec.title) out.push(`<text x="24" y="28" font-size="18" font-weight="800" fill="${BRAND.slate}">${esc(spec.title)}</text>`);
   out.push(`<g transform="translate(0,${titleH})">`);
   for (const z of zones) {
-    out.push(`<rect x="${z.x}" y="${z.y}" width="${z.width}" height="${z.height}" rx="14" fill="${BRAND.tint}" stroke="${BRAND.line}" stroke-dasharray="5 4"/>`);
-    out.push(`<text x="${z.x + 16}" y="${z.y + 24}" font-size="12" font-weight="800" letter-spacing="0.6" fill="${BRAND.blue}">${esc(String(z.label || '').toUpperCase())}</text>`);
+    out.push(`<rect x="${z.x}" y="${z.y}" width="${z.width}" height="${z.height}" rx="16" fill="#FAFBFB" stroke="#9CAAB3" stroke-width="1.2" stroke-dasharray="6 5"/>`);
+    out.push(`<text x="${z.x + 16}" y="${z.y + 25}" font-size="12.5" font-weight="800" fill="${BRAND.navy}">${esc(String(z.label || ''))}</text>`);
   }
   const labels = [];
   for (const ed of res.edges) {
@@ -144,18 +145,17 @@ async function draw(spec) {
   }
   for (const [id, info] of nodeOf) {
     const b = abs.get(id); if (!b) continue;
-    const x = b.x; const y = b.y; const c = KIND[info.n.kind] || BRAND.navy;
-    out.push(`<rect x="${x}" y="${y}" width="${b.w}" height="${b.h}" rx="10" fill="#FFFFFF" stroke="${c}" stroke-width="1.6"/>`);
-    out.push(`<rect x="${x}" y="${y}" width="6" height="${b.h}" rx="3" fill="${c}"/>`);
-    out.push(`<text x="${x + 18}" y="${y + 18}" font-size="9.5" font-weight="800" letter-spacing="0.8" fill="${c}">${esc(String(info.n.kind || 'device').toUpperCase())}</text>`);
-    info.label.forEach((l, i) => out.push(`<text x="${x + 18}" y="${y + 38 + i * 18}" font-size="14" font-weight="800" fill="${BRAND.navy}">${esc(l)}</text>`));
+    const x = b.x; const y = b.y; const fill = KIND[info.n.kind] || KIND.device;
+    out.push(`<rect x="${x}" y="${y}" width="${b.w}" height="${b.h}" rx="12" fill="${fill}" stroke="${BRAND.ink}" stroke-width="1.4"/>`);
+    out.push(`<text x="${x + 16}" y="${y + 18}" font-size="9" font-weight="700" letter-spacing="0.9" fill="${BRAND.slate}">${esc(String(info.n.kind || 'device').toUpperCase())}</text>`);
+    info.label.forEach((l, i) => out.push(`<text x="${x + 16}" y="${y + 38 + i * 18}" font-size="14" font-weight="800" fill="${BRAND.ink}">${esc(l)}</text>`));
     const dy = y + 38 + info.label.length * 18 + 4;
-    info.detail.forEach((l, i) => out.push(`<text x="${x + 18}" y="${dy + i * 15}" font-size="11.5" fill="${BRAND.grey}">${esc(l)}</text>`));
+    info.detail.forEach((l, i) => out.push(`<text x="${x + 16}" y="${dy + i * 15}" font-size="11.5" fill="${BRAND.slate}">${esc(l)}</text>`));
   }
   // Labels last, so no line crosses their text.
   for (const l of labels) {
-    out.push(`<rect x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" rx="5" fill="#FFFFFF" stroke="${l.color}" stroke-width="1"/>`);
-    l.lines.forEach((t, i) => out.push(`<text x="${l.x + l.w / 2}" y="${l.y + 15 + i * 14}" font-size="11" text-anchor="middle" fill="${BRAND.navy}">${esc(t)}</text>`));
+    out.push(`<rect x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" rx="${Math.min(10, l.h / 2)}" fill="#FFFFFF" stroke="${l.color}" stroke-width="1.2"/>`);
+    l.lines.forEach((t, i) => out.push(`<text x="${l.x + l.w / 2}" y="${l.y + 15 + i * 14}" font-size="11" font-weight="600" text-anchor="middle" fill="${BRAND.ink}">${esc(t)}</text>`));
   }
   out.push('</g>');
   if (kinds.length) {
@@ -187,12 +187,12 @@ function rounded(pts, r = 8) {
 }
 
 function errorSvg(msg) {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 90" width="520" height="90" font-family="Nunito, Arial, sans-serif"><rect width="520" height="90" rx="10" fill="#FFF4E5" stroke="#E7B66A"/><text x="20" y="38" font-size="15" font-weight="800" fill="#7A4B00">This diagram can't be drawn</text><text x="20" y="62" font-size="12" fill="#7A4B00">${esc(msg).slice(0, 80)}</text></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 90" width="520" height="90" font-family="Plus Jakarta Sans, Arial, sans-serif"><rect width="520" height="90" rx="10" fill="#FFF4E5" stroke="#E7B66A"/><text x="20" y="38" font-size="15" font-weight="800" fill="#7A4B00">This diagram can't be drawn</text><text x="20" y="62" font-size="12" fill="#7A4B00">${esc(msg).slice(0, 80)}</text></svg>`;
 }
 
 /** SVG -> PNG buffer. `width` in pixels (the drawing keeps its proportions). */
 export function svgToPng(svg, width = 2000) {
-  const r = new Resvg(svg, { fitTo: { mode: 'width', value: width }, font: { fontFiles: FONTS, loadSystemFonts: false, defaultFontFamily: 'Nunito' }, background: '#FFFFFF' });
+  const r = new Resvg(svg, { fitTo: { mode: 'width', value: width }, font: { fontFiles: FONTS, loadSystemFonts: false, defaultFontFamily: 'Plus Jakarta Sans' }, background: '#FFFFFF' });
   const img = r.render();
   return { png: img.asPng(), width: img.width, height: img.height };
 }

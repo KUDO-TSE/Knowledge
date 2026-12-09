@@ -25,8 +25,9 @@ Read `README.md` first: it explains how a document is made, file by file.
   user's own confirmed action; library items are archived, not deleted.
 - **Writing style** (app copy and generated documents): plain words, short sentences, no em dashes, no AI filler words.
 - **Design:** the Knowledge identity (drafting paper, cyanotype `#1F6F8B`, blueprint grid, highlighter for "to
-  confirm", Fraunces italic "Knowledge" next to the KUDO logo, Nunito text). Exports use the KUDO corporate style
-  (navy `#11374F`, Arial in Office files), not the app identity. No cards inside cards.
+  confirm", Fraunces italic "Knowledge" next to the KUDO logo, Nunito text). Exports follow KUDO's brand (Brand Guidelines 2023,
+  Document template 2026 and Basic Template from the Marketing & Product workspace on Monday), never the app identity.
+  No cards inside cards.
 
 ## Git
 - Claude commits and pushes itself (no git commands pasted to Nils). One clear message per change.

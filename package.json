@@ -25,6 +25,7 @@
     "express-rate-limit": "^8.7.5",
     "express-session": "^1.19.0",
     "helmet": "^9.0.0",
+    "jszip": "^3.10.2",
     "mammoth": "^1.13.1",
     "marked": "^18.4.1",
     "multer": "^2.5.0",

@@ -71,5 +71,7 @@ test('library: admins only add', { skip: !url }, async () => {
   cookie = ''; await call('/api/auth/login', { method: 'POST', body: { email: 'admin@x.test', password: 'Pass-word-1' } });
   const fd2 = new FormData(); fd2.append('title', 'Past RFP'); fd2.append('kind', 'RFP response'); fd2.append('text', 'KUDO supports 6 languages in this tender. '.repeat(5));
   assert.equal((await call('/api/library', { method: 'POST', form: fd2 })).status, 200);
-  assert.equal((await call('/api/library')).data.items.length, 1);
+  const items = (await call('/api/library')).data.items;
+  assert.ok(items.some((i) => i.title === 'Past RFP'));
+  assert.ok(items.some((i) => /LA28 Technical Proposal/.test(i.title)), 'shipped KUDO documents are seeded');
 });

@@ -18,15 +18,26 @@ and Meeting Services first.
    - Attached files (always first).
    - KUDO course files (`data/courses/*.md`) and the confirmed facts (`data/confirmed-facts.md`, always in the prompt).
    - KUDO Academy lesson passages (`data/academy.json`).
+   - KUDO collateral (`data/references/*.md`): technical specifications, readiness checklists, one-pagers, security and
+     IT guides, integration guides, taken from the Marketing & Product workspace on Monday and the team's documents.
+   - The brand and content style guide (`data/brand.md`, always in the prompt): approved company descriptions, brand
+     facts, voice, and the style for each document type.
    - The KUDO Help Center, searched live (public Zendesk API, `HELP_CENTER_URL`).
-   - The library: validated internal documents that admins add in the app.
+   - The library: validated internal documents that admins add in the app. Past KUDO submissions ship with the app
+     (`data/library-seed/seed.json`, added once at start, archivable): they teach structure and wording, and the prompt
+     forbids carrying one client's details into another client's document.
    Ranking is keyword BM25, like KUDOG's knowledge in the Academy.
 3. **Write** (`server/engine.js`, main model): one forced tool call returns the document as sections of Markdown.
    Every KUDO fact carries a source marker `[S4]`; anything the sources don't cover is written as
    `[[To confirm: ...]]` instead of being invented. Diagrams are JSON in a ```` ```diagram ```` block.
 4. **Edit and export**: `server/markdown.js` turns Markdown into blocks shared by the preview (`html.js`), Word
    (`export-docx.js`), PDF (`export-pdf.js`) and PowerPoint (`export-pptx.js`). `diagram.js` lays diagrams out with
-   dagre and renders SVG, and PNG through resvg with the bundled Nunito fonts. Source markers stay in the app; exports
+   ELK and renders SVG in the KUDO palette, and PNG through resvg with the bundled Plus Jakarta Sans.
+   - Word is written into KUDO's own Document template 2026 (`server/assets/`): cover, page artwork, footer, embedded
+     fonts and styles come from the template.
+   - PDF mirrors that template (same artwork, Plus Jakarta Sans, contents page with page numbers from 6 sections).
+     One-pagers, checklists and flyers use the KUDO one-pager layout (light blue bands, Martel Bold title).
+   - PowerPoint uses the KUDO Basic Template artwork, Martel titles and Gordita text. Source markers stay in the app; exports
    drop them. "To confirm" items stay highlighted in exports so nobody sends one by mistake.
 
 ## Accounts

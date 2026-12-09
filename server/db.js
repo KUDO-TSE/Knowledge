@@ -57,7 +57,18 @@ CREATE TABLE IF NOT EXISTS knowledge.audit (
   at TIMESTAMPTZ NOT NULL DEFAULT now());
 `;
 
-export async function migrate() { await q(SCHEMA); }
+export async function migrate() {
+  await q(SCHEMA);
+  // Validated KUDO documents shipped with the app join the library once. An admin can archive them; they are never re-added.
+  try {
+    const fs = await import('node:fs');
+    const seed = JSON.parse(fs.readFileSync(new URL('../data/library-seed/seed.json', import.meta.url), 'utf8'));
+    for (const d of seed) {
+      const has = (await q('SELECT 1 FROM knowledge.library WHERE title=$1', [d.title])).rowCount;
+      if (!has) await q('INSERT INTO knowledge.library (title,kind,filename,text) VALUES ($1,$2,$3,$4)', [d.title, d.kind, 'shipped with KUDO Knowledge', d.text]);
+    }
+  } catch (e) { console.warn('Library seed skipped:', e.message); }
+}
 
 export async function audit(userId, action, detail = null) {
   await q('INSERT INTO knowledge.audit (user_id, action, detail) VALUES ($1,$2,$3)', [userId ?? null, action, detail ? String(detail).slice(0, 300) : null]).catch(() => {});
