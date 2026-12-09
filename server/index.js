@@ -142,7 +142,7 @@ app.get('/api/docs/:id', requireAuth, wrap(async (req, res) => {
 // Edits by the author: title, subtitle, section headings and Markdown, section order.
 app.put('/api/docs/:id', requireAuth, wrap(async (req, res) => {
   const d = await getDoc(req, res, { edit: true }); if (!d) return;
-  if (!d.spec) return res.status(400).json({ error: 'There is nothing to edit yet.' });
+  if (!d.spec) return res.status(400).json({ error: 'Nothing to edit yet: the document is still being written.' });
   const b = req.body || {};
   const spec = { ...d.spec };
   if (typeof b.title === 'string' && b.title.trim()) spec.title = b.title.trim().slice(0, 200);
@@ -170,7 +170,7 @@ app.post('/api/docs/:id/sections/:i/rewrite', requireAuth, aiLimiter, wrap(async
 
 app.post('/api/docs/:id/duplicate', requireAuth, wrap(async (req, res) => {
   const d = await getDoc(req, res); if (!d) return;
-  if (!d.spec) return res.status(400).json({ error: 'Only a written document can be copied.' });
+  if (!d.spec) return res.status(400).json({ error: 'Wait until the document is written, then copy it.' });
   const spec = { ...d.spec, title: `${d.spec.title} (copy)` };
   const r = (await q(`INSERT INTO knowledge.documents (user_id,status,title,doc_type,language,audience,prompt,plan,answers,spec,sources)
     VALUES ($1,'ready',$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`, [req.user.id, spec.title, d.doc_type, d.language, d.audience, d.prompt, d.plan, JSON.stringify(d.answers), spec, JSON.stringify(d.sources)])).rows[0];
@@ -193,7 +193,7 @@ const sendFile = (res, buf, type, name) => {
 };
 app.get('/api/docs/:id/export/:format', requireAuth, wrap(async (req, res) => {
   const d = await getDoc(req, res); if (!d) return;
-  if (!d.spec) return res.status(400).json({ error: 'There is nothing to export yet.' });
+  if (!d.spec) return res.status(400).json({ error: 'Nothing to download yet: the document is still being written.' });
   const f = req.params.format; const spec = d.spec;
   await audit(req.user.id, 'doc.export', `${d.id} ${f}`);
   const ctx = { image: imageResolver(await docFiles(d.id)) };
@@ -213,7 +213,7 @@ app.get('/api/docs/:id/export/:format', requireAuth, wrap(async (req, res) => {
     if (f === 'svg') return sendFile(res, Buffer.from(svg), 'image/svg+xml', fileName(base, 'svg'));
     return sendFile(res, svgToPng(svg, 2400).png, 'image/png', fileName(base, 'png'));
   }
-  res.status(400).json({ error: 'Unknown format.' });
+  res.status(400).json({ error: 'That download format doesn\'t exist. Use Word, PDF, PowerPoint or Markdown.' });
 }));
 
 // ---------- Pictures: the KUDO image library and the images attached to a request ----------

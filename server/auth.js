@@ -27,13 +27,13 @@ export async function login(email, password) {
   if (f?.until && f.until > Date.now()) return { ok: false, error: 'Too many wrong passwords. Try again in 15 minutes.' };
   const u = (await q(`SELECT ${USER_COLS},password_hash FROM public.users WHERE lower(email)=$1`, [key])).rows[0];
   if (!u || !u.active) { await bcrypt.compare(String(password || ''), DUMMY_HASH).catch(() => {}); return bad(key); }
-  if (u.locked_until && new Date(u.locked_until) > new Date()) return { ok: false, error: 'Your KUDO Academy account is locked for a few minutes. Try again later.' };
+  if (u.locked_until && new Date(u.locked_until) > new Date()) return { ok: false, error: 'Your KUDO Academy account is locked for a few minutes after too many tries. Try again shortly.' };
   const ok = await bcrypt.compare(String(password || ''), u.password_hash);
   if (!ok) return bad(key);
   fails.delete(key);
   if (u.must_change_password) return { ok: false, error: 'Sign in to the KUDO Academy first to choose your own password, then come back here.' };
-  if (u.access_locked && u.role !== 'admin' && !(u.opens_on && dayKey(u.opens_on) <= parisToday())) return { ok: false, error: 'Your KUDO Academy account is not open yet.' };
-  if (!allowed(u)) return { ok: false, error: 'KUDO Knowledge is not open to your team yet.' };
+  if (u.access_locked && u.role !== 'admin' && !(u.opens_on && dayKey(u.opens_on) <= parisToday())) return { ok: false, error: 'Your KUDO Academy account isn\'t open yet.' };
+  if (!allowed(u)) return { ok: false, error: 'KUDO Knowledge isn\'t open to your team yet. Ask a Technical Support admin to add it.' };
   return { ok: true, user: u };
 }
 
@@ -43,7 +43,7 @@ function bad(key) {
   if (f.n >= MAX_FAILS) { f.n = 0; f.until = Date.now() + LOCK_MS; }
   fails.set(key, f);
   if (fails.size > 5000) fails.clear();
-  return { ok: false, error: 'Email or password is not right.' };
+  return { ok: false, error: 'That email and password don\'t match a KUDO Academy account.' };
 }
 
 const IDLE_MS = Math.max(5, Number(process.env.IDLE_TIMEOUT_MIN) || 60) * 60 * 1000;

@@ -24,10 +24,11 @@ Read `README.md` first: it explains how a document is made, file by file.
 - **No deleting content** (documents, library items, data) unless Nils asks. In the app, deleting is always the
   user's own confirmed action; library items are archived, not deleted.
 - **Writing style** (app copy and generated documents): plain words, short sentences, no em dashes, no AI filler words.
-- **Design:** the Knowledge identity (drafting paper, cyanotype `#1F6F8B`, blueprint grid, highlighter for "to
-  confirm", Fraunces italic "Knowledge" next to the KUDO logo, Nunito text). Exports follow KUDO's brand (Brand Guidelines 2023,
-  Document template 2026 and Basic Template from the Marketing & Product workspace on Monday), never the app identity.
-  No cards inside cards.
+- **Design:** the Knowledge identity is in `DESIGN.md` (the index of a reference book: KUDO ink rail, white pages,
+  ultramarine `#2F3BD1`, KUDO yellow only for "to confirm", Literata + Atkinson Hyperlegible Next, index lists with
+  dot leaders and an A to Z thumb index). Sister of the KUDO Academy, no mascot. Product truth is in `PRODUCT.md`.
+  Exports follow KUDO's brand (Brand Guidelines 2023, Document template 2026 and Basic Template from the Marketing &
+  Product workspace on Monday), never the app identity. No cards inside cards.
 
 ## Git
 - Claude commits and pushes itself (no git commands pasted to Nils). One clear message per change.
