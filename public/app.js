@@ -207,7 +207,8 @@ function drawDoc(doc) {
       const head = h('input', { type: 'text', value: s.heading, 'aria-label': 'Section heading' });
       const md = h('textarea', { 'aria-label': 'Section text (Markdown)' }); md.value = s.markdown;
       el.replaceChildren(h('div', { class: 'editor' }, head, md,
-        h('p', { class: 'hint' }, 'Markdown: ### sub-heading, - bullet, 1. step, | table |, > **Note:** callout. [[To confirm: ...]] highlights a point to check; [S3] points to a source.'),
+        h('p', { class: 'hint' }, 'Markdown: ### sub-heading, - bullet, 1. step, | table |, > **Note:** callout, ![Caption](kudo:picture) on its own line for a picture. [[To confirm: ...]] highlights a point to check; [S3] points to a source.'),
+        picturePicker(md),
         h('div', { class: 'actions', style: 'margin-top:0' },
           h('button', { class: 'btn primary small', on: { click: async () => { const all = sectionsBody(); all[i] = { heading: head.value, markdown: md.value }; await save({ sections: all }); drawDoc(doc); toast('Section saved'); } } }, 'Save section'),
           h('button', { class: 'btn quiet small', on: { click: view } }, 'Cancel'))));
@@ -265,6 +266,12 @@ function drawDoc(doc) {
 
   render(shell(doc.mine ? 'docs' : 'team', h('div', { class: 'docwrap' },
     h('article', { class: 'sheet' },
+      doc.status === 'ready' || doc.spec ? h('div', { class: 'download-bar', role: 'group', 'aria-label': 'Download this document' },
+        h('span', { class: 'download-label' }, 'Download'),
+        h('button', { class: 'btn primary small', on: { click: () => download(doc, 'docx') } }, 'Word'),
+        h('button', { class: 'btn primary small', disabled: !doc.pdfOk, title: doc.pdfOk ? null : 'Use Word for this script, then save as PDF', on: { click: () => download(doc, 'pdf') } }, 'PDF'),
+        h('button', { class: 'btn primary small', on: { click: () => download(doc, 'pptx') } }, 'PowerPoint'),
+        h('button', { class: 'btn quiet small', on: { click: () => download(doc, 'md') } }, 'Markdown')) : null,
       title, sub,
       h('div', { class: 'doc-meta' }, `${spec.doc_type}  |  ${spec.language}  |  updated ${when(doc.updatedAt)}`),
       doc.error ? h('div', { class: 'err' }, doc.error) : null,
@@ -281,7 +288,25 @@ function drawDoc(doc) {
   }));
 }
 
+// Picture picker in the section editor: the KUDO image library, inserted where the cursor is.
+let pictureList = null;
+function picturePicker(md) {
+  const sel = h('select', { 'aria-label': 'Insert a picture', class: 'picture-pick' }, h('option', { value: '' }, 'Insert a picture from the KUDO library…'));
+  (pictureList ? Promise.resolve(pictureList) : api('/api/images').then((r) => { pictureList = r.images; return pictureList; })).then((list) => {
+    for (const p of list) sel.append(h('option', { value: p.id }, `${p.title} (${p.kind})`));
+  }).catch(() => {});
+  sel.addEventListener('change', () => {
+    const p = (pictureList || []).find((x) => x.id === sel.value); if (!p) return;
+    const at = md.selectionStart ?? md.value.length;
+    const snippet = `\n\n![${p.title}](kudo:${p.id})\n\n`;
+    md.value = md.value.slice(0, at) + snippet + md.value.slice(at);
+    md.focus(); md.selectionStart = md.selectionEnd = at + snippet.length; sel.value = '';
+  });
+  return sel;
+}
+
 async function download(doc, format, diagram) {
+  toast(`Preparing the ${{ docx: 'Word', pdf: 'PDF', pptx: 'PowerPoint', md: 'Markdown', svg: 'SVG', png: 'PNG' }[format] || ''} file…`);
   try {
     const r = await fetch(`/api/docs/${doc.id}/export/${format}${diagram != null ? `?diagram=${diagram}` : ''}`, { credentials: 'same-origin' });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The export failed.');

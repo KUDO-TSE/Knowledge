@@ -56,13 +56,17 @@ function merge(runs) {
 function listItems(t, level, ordered, out) {
   t.items.forEach((it, i) => {
     const textTokens = []; const nested = [];
-    for (const c of it.tokens) (c.type === 'list' ? nested : textTokens).push(c);
-    const runs = inline(textTokens.flatMap((c) => (c.type === 'text' || c.type === 'paragraph' ? (c.tokens || [c]) : [c])));
+    for (const c of it.tokens) if (c.type !== 'checkbox') (c.type === 'list' ? nested : textTokens).push(c);
+    const runs = inline(textTokens.flatMap((c) => (c.type === 'text' || c.type === 'paragraph' ? (c.tokens || [c]) : [c])).filter((c) => c.type !== 'checkbox'));
+    if (it.task && runs[0]) runs[0].text = runs[0].text.replace(/^\[[ xX]\]\s*/, '');
     if (it.task) runs.unshift({ text: it.checked ? '\u2611 ' : '\u2610 ' });
     out.push({ runs, level, n: (Number(t.start) || 1) + i, ordered, task: !!it.task });
     for (const n of nested) listItems(n, level + 1, n.ordered, out);
   });
 }
+
+// A paragraph made only of pictures (and spaces) is a picture block: ![Caption](kudo:id) on its own line.
+const isPicture = (t) => t.tokens?.some((k) => k.type === 'image') && t.tokens.every((k) => k.type === 'image' || (k.type === 'text' && !k.text.trim()) || k.type === 'br');
 
 export function toBlocks(md) {
   const out = [];
@@ -70,6 +74,7 @@ export function toBlocks(md) {
     for (const t of tokens) {
       if (t.type === 'space' || t.type === 'hr') continue;
       if (t.type === 'heading') out.push({ type: 'heading', level: t.depth, runs: inline(t.tokens) });
+      else if (t.type === 'paragraph' && isPicture(t)) for (const x of t.tokens.filter((k) => k.type === 'image')) out.push({ type: 'image', ref: x.href, caption: decode(x.text || x.title || '').replace(/[⟦⟧⦃⦄]/g, '').trim() });
       else if (t.type === 'paragraph') out.push({ type: 'para', runs: inline(t.tokens) });
       else if (t.type === 'text') out.push({ type: 'para', runs: inline(t.tokens || [t]) });
       else if (t.type === 'list') { const items = []; listItems(t, 0, t.ordered, items); out.push({ type: 'list', ordered: t.ordered, items }); }

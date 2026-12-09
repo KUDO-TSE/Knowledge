@@ -2,6 +2,7 @@
 // sources, rewrite one section on demand. Prompts live here so the rules stay in one place.
 import { callTool, MODEL, FAST_MODEL } from './claude.js';
 import { confirmedFacts, brandGuide, gather } from './sources.js';
+import { imageCatalogText } from './images.js';
 
 export const FORMATS = ['docx', 'pdf', 'pptx', 'svg', 'png'];
 
@@ -59,7 +60,18 @@ ${brandGuide()}
   - Presentation (when pptx is the main format): each section is one slide, a short title and 3 to 6 short bullets or one diagram or one table.
 - Sections: 3 to 10 for most documents, each with a clear heading. Inside a section use Markdown: ### sub-headings, paragraphs, - bullets, 1. numbered steps, tables (GitHub style), and callouts as a quote starting with **Note:**, **Tip:** or **Warning:**.
 - ${DIAGRAM_SPEC}
-- Put a diagram in any document where a signal path, a network or an integration is explained.`;
+- Put a diagram in any document where a signal path, a network or an integration is explained.
+
+# Pictures
+KUDO documents are visual: real KUDO collateral shows product screenshots next to the steps, the Mobile Link on a phone, event photos, and illustrated setups. Put pictures in every document where one fits.
+- A picture is a line of its own: ![Caption that says what the reader sees](kudo:picture-id). Use only the ids listed below. Attached images can be shown too: ![Caption](upload:1) for the first attached image, upload:2 for the second.
+- Place each picture where the text talks about it: a screenshot right after the step it shows, the Mobile Link phone in an attendee section, an event photo near the introduction of a proposal or one-pager, an illustrated setup in the architecture section.
+- Side by side: a picture followed directly by a bullet list is laid out with the picture on the left and the list on the right (like KUDO's one-pagers: photo plus "Key features"). Use it for short feature or requirement lists.
+- How many: one-pagers 1 or 2; guides and how-tos one screenshot per main step when the library has it; proposals and RFP responses 2 to 5; presentations one picture on most slides. Never the same picture twice. Never a picture that shows something the text doesn't talk about.
+- Brand portraits (kind portrait) only in marketing documents. Screenshots show real KUDO screens: use them only for the screen they show.
+- The illustrated setups (hybrid-simple-integration, hybrid-onsite-integration) carry letter markers A to G: when you use one, explain the letters in a list right after it. For a client's own equipment and signal flow, draw a diagram block instead.
+- Library pictures:
+${imageCatalogText()}`;
 
 const PLAN_TOOL = {
   name: 'plan_document',
@@ -111,8 +123,8 @@ const SECTION_TOOL = {
   input_schema: { type: 'object', required: ['heading', 'markdown'], properties: { heading: { type: 'string' }, markdown: { type: 'string' } } },
 };
 
-const fileBlocks = (files) => files.filter((f) => f.kind === 'image').slice(0, 4).flatMap((f) => [
-  { type: 'text', text: `Attached image: ${f.name}` },
+const fileBlocks = (files) => files.filter((f) => f.kind === 'image').slice(0, 4).flatMap((f, i) => [
+  { type: 'text', text: `Attached image ${i + 1}, shown in the document as ![caption](upload:${i + 1})${/\.(png|jpe?g)$/i.test(f.name) ? '' : ' (preview only: this format cannot go into exported files)'}: ${f.name}` },
   { type: 'image', source: { type: 'base64', media_type: f.media_type, data: Buffer.from(f.data).toString('base64') } },
 ]);
 

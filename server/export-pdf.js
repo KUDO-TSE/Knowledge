@@ -1,7 +1,8 @@
-// PDF export that mirrors KUDO's Document template 2026: the template's own cover and page backgrounds, Plus Jakarta
-// Sans, slate headings, pastel tables and callouts, and a contents page with page numbers for long documents.
-// One-pagers, checklists and flyers get the KUDO one-pager layout instead: light blue header band with a Martel Bold
-// title, light blue footer band with the KUDO logo.
+// PDF export in the look of KUDO's collateral (Hybrid Meetings, Mobile Link, Security Features Overview, On-site
+// Technical Specifications): white pages, a light blue header band with a small "KUDO ..." line and a Martel Bold
+// title, Martel section headings, Plus Jakarta Sans text, small round bullets, grey note boxes with an icon, photos in
+// black rounded frames with a coloured offset, and a light blue footer band with the KUDO logo.
+// Long documents open on the KUDO cover (light blue top, KUDO pattern, yellow www.kudo.ai pill).
 // Plus Jakarta Sans covers Latin, Latin Extended and Vietnamese; for other scripts the app suggests the Word export.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,75 +14,100 @@ import { diagramImages } from './diagram.js';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const A = (n) => path.join(ROOT, 'server', 'assets', n);
 const F = (n) => path.join(ROOT, 'server', 'fonts', n);
-const COVER = fs.readFileSync(A('doc-cover.jpg'));
-const PAGE = fs.readFileSync(A('doc-page.jpg'));
 const LOGO = fs.readFileSync(A('kudo-logo-black.png'));
-const K = { slate: '#4C607B', body: '#555F6D', ink: '#231F20', blue: '#C8E2F3', pink: '#FBC2C4', yellow: '#FDEEC3', grey: '#9CAAB3', link: '#19697F' };
+const PATTERN = fs.readFileSync(A('pattern.png'));
+export const K = { ink: '#231F20', blue: '#C8E2F3', pale: '#F0F9FF', pink: '#FBC2C4', yellow: '#F8C63F', cream: '#FDEEC3', grey: '#B7C3CB', line: '#D9DEE2', note: '#FAFBFB', muted: '#5B6670', link: '#19697F' };
+const OFFSETS = [K.blue, K.pink, K.cream];
 const LETTER = [612, 792];
+const FOOT = 46; // footer band height
 
-export const isOnePager = (spec) => /one-?pager|flyer|checklist|cheat ?sheet|quick (start|guide)|attendee/i.test(`${spec.doc_type} ${spec.title}`);
+export const isOnePager = (spec) => /one-?pager|flyer|checklist|cheat ?sheet|quick (start|guide)|attendee|spec(ification)? sheet|technical spec/i.test(`${spec.doc_type} ${spec.title}`) && spec.sections.length <= 9;
+export const hasCover = (spec) => !isOnePager(spec) && (spec.sections.length >= 6 || /proposal|rfp|tender|implementation|report|white ?paper|playbook/i.test(`${spec.doc_type} ${spec.title}`));
 
 /** True when every letter in the document is drawable with the bundled fonts. */
 export function pdfSupports(spec) {
   const text = [spec.title, spec.subtitle, ...spec.sections.flatMap((s) => [s.heading, s.markdown])].join(' ');
-  return !/[Ͱ-ϿЀ-ӿ֐-ࣿ฀-๿ᄀ-ᇿ　-鿿가-힯豈-﫿]/.test(text);
+  return !/[Ͱ-ϿЀ-ӿ֐-ࣿ฀-๿ᄀ-ᇿ　-鿿가-힯豈-﫿]/.test(text);
 }
 
-export async function toPdf(spec) {
-  const images = await diagramImages(spec, toBlocks, { aspect: 1.5, width: 2000 });
+const fit = (img, maxW, maxH) => { let w = maxW; let h = (img.height / img.width) * w; if (h > maxH) { h = maxH; w = (img.width / img.height) * h; } return { w, h }; };
+
+export async function toPdf(spec, ctx = {}) {
+  const resolve = ctx.image || (() => null);
+  const diagrams = await diagramImages(spec, toBlocks, { aspect: 1.5, width: 2000 });
   const one = isOnePager(spec);
-  return new Promise((resolve, reject) => {
-    const M = one ? { top: 146, bottom: 64, left: 46, right: 46 } : { top: 56, bottom: 62, left: 46, right: 46 };
+  const cover = hasCover(spec);
+  return new Promise((done, reject) => {
+    const M = { top: 50, bottom: FOOT + 26, left: 44, right: 44 };
     const doc = new PDFDocument({ size: LETTER, margins: M, bufferPages: true, autoFirstPage: false, info: { Title: spec.title, Author: 'KUDO', Creator: 'KUDO Knowledge' } });
     const chunks = [];
-    doc.on('data', (c) => chunks.push(c)); doc.on('end', () => resolve(Buffer.concat(chunks))); doc.on('error', reject);
+    doc.on('data', (c) => chunks.push(c)); doc.on('end', () => done(Buffer.concat(chunks))); doc.on('error', reject);
     doc.registerFont('R', F('PJS-Regular.ttf')); doc.registerFont('S', F('PJS-SemiBold.ttf')); doc.registerFont('B', F('PJS-Bold.ttf'));
     doc.registerFont('X', F('PJS-ExtraBold.ttf')); doc.registerFont('T', F('Martel-Bold.ttf'));
     const W = LETTER[0] - M.left - M.right;
-    const bottom = () => doc.page.height - M.bottom;
-
-    let cover = true;
-    // Backgrounds are drawn when a page opens, so they sit under the text.
-    doc.on('pageAdded', () => {
-      if (one) return;
-      doc.image(cover ? COVER : PAGE, 0, 0, { width: LETTER[0], height: LETTER[1] });
-      cover = false;
-    });
+    const usable = LETTER[1] - M.top - M.bottom;
+    const bottom = () => LETTER[1] - M.bottom;
     const newPage = () => { doc.addPage(); doc.x = M.left; doc.y = M.top; };
     const ensure = (h) => { if (doc.y + h > bottom()) newPage(); };
+    let shot = 0;
 
-    const write = (rs, { x = M.left, width = W, size = 10.5, color = K.body, bold = false, gap = 6, align = 'left', font } = {}) => {
+    // ---------- text ----------
+    const write = (rs, { x = M.left, width = W, size = 10, color = K.ink, bold = false, gap = 5, align = 'left', font } = {}) => {
       const list = exportRuns(rs);
       if (!list.length) return;
       list.forEach((r, i) => {
         const last = i === list.length - 1;
         doc.font(font || (r.code ? 'Courier' : (bold || r.bold ? 'B' : r.confirm ? 'S' : 'R'))).fontSize(size)
-          .fillColor(r.confirm ? '#5E4800' : r.link ? K.link : (r.bold && !bold ? K.ink : color));
+          .fillColor(r.confirm ? '#5E4800' : r.link ? K.link : color);
         const text = r.confirm ? `[${r.text}]` : r.text;
-        const opts = { width, continued: !last, lineGap: 3, align, link: r.link && /^https?:/.test(r.link) ? r.link : null, underline: !!r.link };
+        const opts = { width, continued: !last, lineGap: 2.6, align, link: r.link && /^https?:/.test(r.link) ? r.link : null, underline: !!r.link };
+        if (r.confirm) opts.highlight = false;
         // Continuation runs must not pass x/y: pdfkit would start a new line.
         if (i === 0) doc.text(text, x, doc.y, opts); else doc.text(text, opts);
       });
       doc.moveDown(gap / (size * 1.25));
       doc.x = M.left;
     };
-    const heightOf = (rs, width, size = 10.5, bold = false) => {
-      doc.font(bold ? 'B' : 'R').fontSize(size);
-      return doc.heightOfString(exportRuns(rs).map((r) => (r.confirm ? `[${r.text}]` : r.text)).join('') || ' ', { width, lineGap: 3 });
+    const textOf = (rs) => exportRuns(rs).map((r) => (r.confirm ? `[${r.text}]` : r.text)).join('') || ' ';
+    const heightOf = (rs, width, size = 10, font = 'R') => doc.font(font).fontSize(size).heightOfString(textOf(rs), { width, lineGap: 2.6 });
+    const stripBox = (runs) => {
+      const r = runs.map((x) => ({ ...x }));
+      const m = r[0]?.text?.match(/^([☐☑])\s*/);
+      if (m) r[0].text = r[0].text.slice(m[0].length);
+      return { runs: r, box: m ? (m[1] === '☑' ? 'checked' : 'empty') : null };
     };
 
-    const table = (b) => {
+    // ---------- blocks ----------
+    const list = (b, col) => {
+      for (const it of b.items) {
+        const { runs, box } = stripBox(it.runs);
+        const ind = it.level * 14; const lx = col.x + ind; const tx = lx + (box ? 17 : it.ordered ? 17 : 12);
+        const tw = col.w - (tx - col.x);
+        ensure(Math.min(heightOf(runs, tw), 60) + 4);
+        const y = doc.y;
+        if (box) {
+          doc.roundedRect(lx + 1, y + 1.5, 9, 9, 1.5).lineWidth(0.9).stroke(K.ink);
+          if (box === 'checked') doc.moveTo(lx + 3, y + 6).lineTo(lx + 5.2, y + 8.5).lineTo(lx + 9, y + 3.5).lineWidth(1.2).stroke(K.ink);
+        } else if (it.ordered) doc.font('S').fontSize(10).fillColor(K.ink).text(`${it.n}.`, lx, y, { width: 16, lineBreak: false });
+        else doc.circle(lx + 3, y + 6.6, it.level ? 1.6 : 2.1).lineWidth(0.8).stroke(K.ink);
+        doc.y = y;
+        write(runs, { x: tx, width: tw, gap: 2.5 });
+      }
+      doc.moveDown(0.35);
+    };
+
+    const table = (b, col) => {
       const cols = Math.max(b.header.length, ...b.rows.map((r) => r.length));
-      const cw = W / cols; const pad = 6; const size = 9;
-      const rowH = (row, head) => Math.max(...Array.from({ length: cols }, (_, i) => heightOf(row[i] || [], cw - pad * 2, size, head))) + pad * 2;
+      const cw = col.w / cols; const pad = 6; const size = 8.8;
+      const rowH = (row, head) => Math.max(...Array.from({ length: cols }, (_, i) => heightOf(row[i] || [], cw - pad * 2, size, head ? 'B' : 'R'))) + pad * 2;
       const drawRow = (row, head) => {
         const h = rowH(row, head);
         if (doc.y + h > bottom()) { newPage(); if (!head) drawRow(b.header, true); }
         const y = doc.y;
         for (let i = 0; i < cols; i++) {
-          doc.rect(M.left + i * cw, y, cw, h).lineWidth(0.6).fillAndStroke(head ? K.blue : '#FFFFFF', K.grey);
+          doc.rect(col.x + i * cw, y, cw, h).lineWidth(0.5).fillAndStroke(head ? K.blue : '#FFFFFF', K.grey);
           doc.y = y + pad;
-          write(row[i] || [], { x: M.left + i * cw + pad, width: cw - pad * 2, size, color: head ? K.slate : K.body, bold: head, gap: 0 });
+          write(row[i] || [], { x: col.x + i * cw + pad, width: cw - pad * 2, size, bold: head, gap: 0 });
         }
         doc.y = y + h;
       };
@@ -90,100 +116,213 @@ export async function toPdf(spec) {
       doc.moveDown(0.8);
     };
 
-    const render = (blocks) => {
-      for (const b of blocks) {
-        if (b.type === 'heading') { ensure(48); doc.moveDown(0.35); write(b.runs, { size: 12.5, color: K.slate, font: 'S', gap: 4 }); } else if (b.type === 'para') { ensure(28); write(b.runs); } else if (b.type === 'list') {
-          for (const it of b.items) {
-            const lx = M.left + it.level * 16; ensure(22);
+    const callout = (b, col) => {
+      const label = { note: 'Note:', tip: 'Tip:', warning: 'Important:' }[b.variant] || 'Note:';
+      const icon = { note: [K.blue, 'i'], tip: [K.yellow, 'i'], warning: [K.pink, '!'] }[b.variant] || [K.blue, 'i'];
+      const inner = b.blocks.filter((x) => x.type === 'para' || x.type === 'list');
+      const tw = col.w - 30;
+      const parts = inner.flatMap((x) => (x.type === 'para' ? [{ runs: x.runs }] : x.items.map((it) => ({ runs: it.runs, bullet: true }))));
+      const h = 34 + parts.reduce((s, p) => s + heightOf(p.runs, p.bullet ? tw - 12 : tw) + 4, 0) + 8;
+      ensure(h + 8);
+      const y = doc.y;
+      doc.roundedRect(col.x + 2, y + 2, col.w, h, 12).fill('#E9EDF0');
+      doc.roundedRect(col.x, y, col.w, h, 12).lineWidth(0.6).fillAndStroke(K.note, '#CFD6DC');
+      doc.circle(col.x + 22, y + 19, 8).lineWidth(0.9).fillAndStroke(icon[0], K.ink);
+      doc.font('X').fontSize(10).fillColor(K.ink).text(icon[1], col.x + 14, y + 13.5, { width: 16, align: 'center', lineBreak: false });
+      doc.font('X').fontSize(11.5).text(label, col.x + 36, y + 12, { lineBreak: false });
+      doc.y = y + 34;
+      for (const p of parts) {
+        if (p.bullet) { const yy = doc.y; doc.circle(col.x + 19, yy + 6.6, 2).lineWidth(0.8).stroke(K.ink); doc.y = yy; write(p.runs, { x: col.x + 26, width: tw - 12, gap: 3 }); } else write(p.runs, { x: col.x + 15, width: tw, gap: 4 });
+      }
+      doc.y = y + h + 12;
+    };
+
+    // A picture, framed like KUDO's collateral. Returns its drawn height.
+    const picture = (img, x, y, w, h, caption) => {
+      if (img.transparent || img.kind === 'diagram') {
+        doc.image(img.data, x, y, { width: w, height: h });
+      } else if (img.kind === 'screenshot') {
+        doc.rect(x + 3, y + 3, w, h).fill('#E3E8EC');
+        doc.image(img.data, x, y, { width: w, height: h });
+        doc.rect(x, y, w, h).lineWidth(0.6).stroke(K.grey);
+      } else {
+        doc.roundedRect(x + 6, y + 6, w, h, 12).lineWidth(1.1).fillAndStroke(OFFSETS[shot++ % OFFSETS.length], K.ink);
+        doc.save(); doc.roundedRect(x, y, w, h, 12).clip(); doc.image(img.data, x, y, { width: w, height: h }); doc.restore();
+        doc.roundedRect(x, y, w, h, 12).lineWidth(1.1).stroke(K.ink);
+      }
+      let used = h + (img.transparent || img.kind === 'diagram' ? 4 : 10);
+      if (caption) {
+        doc.font('R').fontSize(8.3).fillColor(K.muted).text(caption, x, y + used, { width: Math.max(w, 160), align: w > 200 ? 'center' : 'left' });
+        used = doc.y - y;
+      }
+      return used;
+    };
+    const maxH = (img) => usable * ({ diagram: 0.66, screenshot: 0.42, product: 0.4, portrait: 0.24, illustration: 0.3 }[img.kind] || 0.36);
+
+    const render = (blocks, col = { x: M.left, w: W }) => {
+      for (let k = 0; k < blocks.length; k++) {
+        const b = blocks[k];
+        if (b.type === 'heading') { ensure(48); doc.moveDown(0.3); write(b.runs, { x: col.x, width: col.w, size: b.level <= 3 ? 11.5 : 10.5, font: b.level <= 3 ? 'X' : 'B', gap: 3 }); } else if (b.type === 'para') { ensure(26); write(b.runs, { x: col.x, width: col.w }); } else if (b.type === 'list') list(b, col);
+        else if (b.type === 'table') { ensure(64); table(b, col); } else if (b.type === 'callout') callout(b, col);
+        else if (b.type === 'image') {
+          const img = resolve(b.ref); if (!img) continue;
+          const next = blocks[k + 1];
+          if (next?.type === 'list' && img.kind !== 'diagram' && col.w > 300) {
+            // Picture on the left, the list on the right (KUDO one-pager "Key features" layout).
+            const iw = col.w * 0.46; const lw = col.w - iw - 22;
+            let cap = Math.min(maxH(img), 240);
+            const avail = bottom() - doc.y - 20;
+            if (one && avail > 110 && avail < cap + 16) cap = avail - 16; // one-pagers shrink the picture to stay on the page
+            const size = fit(img, iw, cap);
+            const listH = next.items.reduce((s, it) => s + heightOf(stripBox(it.runs).runs, lw - 14) + 3, 0);
+            ensure(Math.max(size.h + 16, Math.min(listH, usable * 0.5)));
             const y = doc.y;
-            if (!it.task) doc.font('B').fontSize(10.5).fillColor(K.slate).text(it.ordered ? `${it.n}.` : '•', lx, y, { width: 18 });
-            doc.y = y;
-            write(it.runs, { x: lx + (it.task ? 0 : 18), width: W - it.level * 16 - (it.task ? 0 : 18), gap: 3 });
+            const used = picture(img, col.x, y, size.w, size.h, b.caption);
+            doc.y = y + Math.max(0, (Math.min(used, 260) - listH) / 2 - 6);
+            list(next, { x: col.x + iw + 22, w: lw });
+            doc.y = Math.max(doc.y, y + used) + 10;
+            k++;
+          } else {
+            const size = fit(img, col.w * (img.kind === 'portrait' ? 0.45 : 1), maxH(img));
+            ensure(size.h + (b.caption ? 26 : 12));
+            const y = doc.y;
+            doc.y = y + picture(img, col.x + (col.w - size.w) / 2, y, size.w, size.h, b.caption) + 10;
           }
-          doc.moveDown(0.3);
-        } else if (b.type === 'table') { ensure(64); table(b); } else if (b.type === 'callout') {
-          const fill = b.variant === 'warning' ? K.pink : b.variant === 'tip' ? K.yellow : K.blue;
-          const label = { note: 'Note: ', tip: 'Tip: ', warning: 'Warning: ' }[b.variant] || 'Note: ';
-          const inner = b.blocks.filter((x) => x.type === 'para');
-          const paras = [[{ text: label, bold: true }, ...(inner[0]?.runs || [])], ...inner.slice(1).map((x) => x.runs)];
-          const h = paras.reduce((s, p) => s + heightOf(p, W - 32) + 4, 0) + 18;
-          ensure(h);
-          const y = doc.y;
-          doc.roundedRect(M.left, y, W, h, 8).fill(fill);
-          doc.rect(M.left, y + 6, 3, h - 12).fill(K.ink);
-          doc.y = y + 9;
-          for (const p of paras) write(p, { x: M.left + 18, width: W - 32, gap: 4, color: K.ink });
-          doc.y = y + h + 10;
         } else if (b.type === 'diagram') {
-          const { png, width, height } = images.get(b.raw);
-          let w = W; let h = (height / width) * w;
-          const maxH = (LETTER[1] - M.top - M.bottom) * 0.7;
-          if (h > maxH) { h = maxH; w = (width / height) * h; }
+          const img = diagrams.get(b.raw);
+          const { w, h } = fit(img, col.w, usable * 0.7);
           ensure(h + 10);
-          doc.image(png, M.left + (W - w) / 2, doc.y, { width: w, height: h });
+          doc.image(img.png, col.x + (col.w - w) / 2, doc.y, { width: w, height: h });
           doc.y += h + 14;
-        } else if (b.type === 'code') { ensure(28); doc.font('Courier').fontSize(9).fillColor(K.ink).text(b.text, M.left + 8, doc.y, { width: W - 16 }); doc.moveDown(0.6); }
+        } else if (b.type === 'code') {
+          const h = doc.font('Courier').fontSize(8.8).heightOfString(b.text, { width: col.w - 20 }) + 14;
+          ensure(Math.min(h, 120));
+          const y = doc.y; doc.roundedRect(col.x, y, col.w, h, 6).fill('#F3F5F7');
+          doc.font('Courier').fontSize(8.8).fillColor(K.ink).text(b.text, col.x + 10, y + 7, { width: col.w - 20 }); doc.y = Math.max(doc.y, y + h) + 8;
+        }
       }
     };
 
+    // Rough height of a section in a column, to put two short ones side by side (one-pagers).
+    const estimate = (heading, blocks, w) => {
+      let h = doc.font('T').fontSize(15).heightOfString(heading, { width: w }) + 8;
+      for (const b of blocks) {
+        if (b.type === 'para') h += heightOf(b.runs, w) + 5;
+        else if (b.type === 'heading') h += 22;
+        else if (b.type === 'list') h += b.items.reduce((s, it) => s + heightOf(stripBox(it.runs).runs, w - 14) + 3, 0) + 6;
+        else if (b.type === 'callout') h += 46 + b.blocks.reduce((s, x) => s + (x.runs ? heightOf(x.runs, w - 30) + 4 : (x.items || []).reduce((t, it) => t + heightOf(it.runs, w - 42) + 4, 0)), 0);
+        else return Infinity;
+      }
+      return h;
+    };
+
+    // ---------- first page ----------
     const date = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
     const headings = [];
     let tocPage = null;
-    if (one) {
-      doc.addPage();
-      // One-pager header band: eyebrow, Martel Bold title, subtitle.
-      doc.rect(0, 0, LETTER[0], 124).fill(K.blue);
-      doc.font('S').fontSize(9).fillColor(K.slate).text(`KUDO ${spec.doc_type || ''}`.trim(), M.left, 22, { width: W - 90 });
-      doc.font('T').fontSize(18).fillColor(K.ink).text(spec.title, M.left, 34, { width: W - 90, height: 66, ellipsis: true, lineGap: -4 });
-      if (spec.subtitle) doc.font('R').fontSize(10).fillColor(K.slate).text(spec.subtitle, M.left, 100, { width: W - 90, height: 16, ellipsis: true });
-      doc.image(LOGO, LETTER[0] - M.right - 74, 24, { width: 74 });
-      doc.x = M.left; doc.y = M.top;
-    } else {
-      // Cover: the template's own artwork, with the title and subtitle inside its light blue panel.
-      doc.addPage();
-      doc.font('R').fontSize(32).fillColor(K.slate).text(spec.title, 56, 230, { width: 470, lineGap: -2 });
-      if (spec.subtitle) doc.moveDown(0.3).font('R').fontSize(14).fillColor('#6B7280').text(spec.subtitle, 56, doc.y, { width: 470 });
-      doc.moveDown(0.6).font('R').fontSize(10).fillColor('#6B7280').text(`${spec.doc_type || 'Document'}  |  ${date}`, 56, doc.y, { width: 470 });
-      if (spec.sections.length >= 6) { newPage(); tocPage = doc.bufferedPageRange().count - 1; }
+    const headerBand = () => {
+      // Light blue band with "KUDO <type>" and the Martel title, a black rule under it (KUDO Security, Mobile Link).
+      let size = 27; doc.font('T');
+      while (size > 18 && doc.fontSize(size).heightOfString(spec.title, { width: W, lineGap: -3 }) > size * 2.6) size -= 1;
+      const th = doc.fontSize(size).heightOfString(spec.title, { width: W, lineGap: -3 });
+      const sh = spec.subtitle ? doc.font('R').fontSize(10.5).heightOfString(spec.subtitle, { width: W }) + 4 : 0;
+      const bandH = 34 + th + sh + 14;
+      doc.rect(0, 0, LETTER[0], bandH).fill(K.blue);
+      doc.moveTo(0, bandH).lineTo(LETTER[0], bandH).lineWidth(1).stroke(K.ink);
+      doc.font('R').fontSize(10.5).fillColor(K.ink).text(`KUDO ${spec.doc_type || ''}`.trim(), M.left, 20, { width: W, lineBreak: false, ellipsis: true });
+      doc.font('T').fontSize(size).fillColor(K.ink).text(spec.title, M.left, 33, { width: W, lineGap: -3 });
+      if (spec.subtitle) doc.font('R').fontSize(10.5).fillColor(K.ink).text(spec.subtitle, M.left, 33 + th + 2, { width: W });
+      doc.x = M.left; doc.y = bandH + 22;
+    };
+
+    doc.addPage();
+    if (cover) {
+      // KUDO cover (Multilingual Hybrid Meetings): light blue top with the logo and the title, the KUDO pattern below.
+      const split = 470;
+      doc.page.margins.bottom = 0; // the pill sits low on the page: it must not open a new one
+      doc.rect(0, 0, LETTER[0], split).fill(K.blue);
+      doc.save(); doc.rect(0, split, LETTER[0], LETTER[1] - split).clip();
+      const ph = 820 * 397 / 1800;
+      for (let y = split + 2, row = 0; y < LETTER[1]; y += ph, row++) doc.image(PATTERN, -60 - (row % 2) * 70, y, { width: 820 });
+      doc.restore();
+      doc.moveTo(0, split).lineTo(LETTER[0], split).lineWidth(1.2).stroke(K.ink);
+      doc.image(LOGO, 52, 56, { width: 118 });
+      let size = 36; doc.font('T');
+      while (size > 24 && doc.fontSize(size).heightOfString(spec.title, { width: 470, lineGap: -4 }) > 175) size -= 2;
+      const th = doc.fontSize(size).heightOfString(spec.title, { width: 470, lineGap: -4 });
+      const ty = Math.max(150, 300 - th / 2);
+      doc.fillColor(K.ink).text(spec.title, 52, ty, { width: 470, lineGap: -4 });
+      let y = ty + th + 10;
+      if (spec.subtitle) { doc.font('R').fontSize(13).text(spec.subtitle, 52, y, { width: 430, lineGap: 1 }); y = doc.y + 8; }
+      doc.font('R').fontSize(10).fillColor(K.muted).text(`${spec.doc_type || 'Document'}  |  ${date}`, 52, Math.max(y, 420), { width: 430, lineBreak: false });
+      const pw = 158; const px = LETTER[0] - 52 - pw; const py = LETTER[1] - 74;
+      doc.roundedRect(px, py, pw, 34, 17).lineWidth(1).fillAndStroke(K.yellow, K.ink);
+      doc.font('R').fontSize(15).fillColor(K.ink).text('www.kudo.ai', px, py + 8.5, { width: pw, align: 'center', lineBreak: false });
+      doc.page.margins.bottom = M.bottom;
+      if (spec.sections.length >= 7) { newPage(); tocPage = doc.bufferedPageRange().count - 1; }
       newPage();
+    } else headerBand();
+
+    // ---------- sections ----------
+    const secs = spec.sections.map((s) => ({ ...s, blocks: toBlocks(s.markdown) }));
+    const headingSize = one ? 15.5 : 17.5;
+    const sectionTitle = (text, col) => {
+      headings.push({ text, page: doc.bufferedPageRange().count });
+      doc.font('T').fontSize(headingSize).fillColor(K.ink).text(text, col.x, doc.y, { width: col.w, lineGap: -2 });
+      doc.moveDown(0.25);
+    };
+    for (let i = 0; i < secs.length; i++) {
+      const s = secs[i]; const n = secs[i + 1];
+      const half = (W - 28) / 2;
+      // One-pagers: two short sections side by side, a thin rule between rows (On-site Technical Specifications).
+      if (one && n) {
+        const ha = estimate(s.heading, s.blocks, half); const hb = estimate(n.heading, n.blocks, half);
+        if (Math.max(ha, hb) < 250) {
+          ensure(Math.max(ha, hb) + 10);
+          if (i && doc.y > M.top + 40) { doc.moveTo(M.left, doc.y - 4).lineTo(M.left + W, doc.y - 4).lineWidth(0.6).stroke(K.line); doc.y += 10; }
+          const y = doc.y; let end = y;
+          [[s, M.left], [n, M.left + half + 28]].forEach(([x, cx]) => { doc.y = y; sectionTitle(x.heading, { x: cx, w: half }); render(x.blocks, { x: cx, w: half }); end = Math.max(end, doc.y); });
+          doc.y = end + 8; i++;
+          continue;
+        }
+      }
+      // Keep the heading with the start of its section.
+      const first = s.blocks[0]; let need = 90;
+      if (first?.type === 'image') { const img = resolve(first.ref); const side = s.blocks[1]?.type === 'list' && img?.kind !== 'diagram'; if (img) need = side && one ? 175 : fit(img, side ? W * 0.46 : W, side ? Math.min(maxH(img), 240) : maxH(img)).h + 60; } else if (first?.type === 'diagram') { const img = diagrams.get(first.raw); need = fit(img, W, usable * 0.7).h + 50; }
+      ensure(Math.min(need, usable));
+      if (i && doc.y > M.top + 10) {
+        if (one) { doc.moveTo(M.left, doc.y + 2).lineTo(M.left + W, doc.y + 2).lineWidth(0.6).stroke(K.line); doc.y += 14; } else doc.moveDown(0.7);
+      }
+      sectionTitle(s.heading, { x: M.left, w: W });
+      render(s.blocks);
     }
 
-    spec.sections.forEach((s, i) => {
-      const first = toBlocks(s.markdown)[0];
-      ensure(first?.type === 'diagram' ? (LETTER[1] - M.top - M.bottom) * 0.7 + 60 : 80);
-      if (i) doc.moveDown(0.6);
-      headings.push({ text: s.heading, page: doc.bufferedPageRange().count });
-      doc.font(one ? 'X' : 'R').fontSize(one ? 14 : 19).fillColor(one ? K.ink : K.slate).text(s.heading, M.left, doc.y, { width: W });
-      doc.moveDown(0.3);
-      render(toBlocks(s.markdown));
-    });
-
-    // Contents page with real page numbers, now that they are known.
+    // ---------- contents ----------
     if (tocPage != null) {
       doc.switchToPage(tocPage);
-      doc.font('R').fontSize(19).fillColor(K.slate).text('Contents', M.left, M.top, { width: W });
-      doc.moveDown(0.8);
-      for (const h of headings) {
+      doc.font('T').fontSize(24).fillColor(K.ink).text('Contents', M.left, M.top + 6, { width: W });
+      doc.moveDown(0.9);
+      headings.forEach((h, i) => {
         const y = doc.y;
-        doc.font('R').fontSize(11).fillColor(K.body).text(h.text, M.left, y, { width: W - 40, lineBreak: false, ellipsis: true });
-        doc.text(String(h.page), M.left + W - 40, y, { width: 40, align: 'right', lineBreak: false });
-        doc.moveTo(M.left, y + 17).lineTo(M.left + W, y + 17).lineWidth(0.4).stroke('#E5E7EB');
-        doc.y = y + 24;
-      }
+        doc.font('S').fontSize(10.5).fillColor(K.muted).text(String(i + 1).padStart(2, '0'), M.left, y, { width: 26, lineBreak: false });
+        doc.font('R').fontSize(11).fillColor(K.ink).text(h.text, M.left + 30, y, { width: W - 80, lineBreak: false, ellipsis: true });
+        doc.font('S').text(String(h.page), M.left + W - 40, y, { width: 40, align: 'right', lineBreak: false });
+        doc.moveTo(M.left, y + 19).lineTo(M.left + W, y + 19).lineWidth(0.5).stroke(K.line);
+        doc.y = y + 27;
+      });
     }
 
-    // Footers: page numbers on template pages (the artwork carries the logo), the one-pager footer band otherwise.
+    // ---------- footer band on every page but the cover ----------
     const range = doc.bufferedPageRange();
-    for (let i = 0; i < range.count; i++) {
+    for (let i = cover ? 1 : 0; i < range.count; i++) {
       doc.switchToPage(range.start + i);
       doc.page.margins.bottom = 0; // writing in the footer must not open a new page
-      if (one) {
-        doc.rect(0, LETTER[1] - 40, LETTER[0], 40).fill(K.blue);
-        doc.image(LOGO, M.left, LETTER[1] - 28, { width: 52 });
-        doc.font('S').fontSize(8.5).fillColor(K.ink).text(`kudo.ai${range.count > 1 ? `   |   ${i + 1} / ${range.count}` : ''}`, M.left, LETTER[1] - 25, { width: W, align: 'right', lineBreak: false });
-      } else if (i > 0) {
-        doc.font('R').fontSize(8).fillColor('#9CA3AF').text(String(i + 1), LETTER[0] / 2 - 20, LETTER[1] - 34, { width: 40, align: 'center', lineBreak: false });
-      }
+      const y = LETTER[1] - FOOT;
+      doc.rect(0, y, LETTER[0], FOOT).fill(K.blue);
+      doc.moveTo(0, y).lineTo(LETTER[0], y).lineWidth(1).stroke(K.ink);
+      doc.image(LOGO, M.left, y + 14, { width: 58 });
+      const right = `kudo.ai${range.count > 1 ? `   |   ${i + 1}` : ''}`;
+      doc.font('R').fontSize(9).fillColor(K.ink).text(right, M.left, y + 18, { width: W, align: 'right', lineBreak: false });
     }
     doc.end();
   });

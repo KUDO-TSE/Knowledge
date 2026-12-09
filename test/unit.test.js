@@ -67,3 +67,29 @@ test('exports build valid files', async () => {
   const pdf = await toPdf(SPEC); assert.equal(pdf.subarray(0, 4).toString(), '%PDF');
   assert.equal(pdfSupports({ ...SPEC, title: '会议' }), false);
 });
+
+test('pictures: library and uploads resolve, exports embed them, unknown ids are skipped', async () => {
+  const { imageResolver, imageUrl, CATALOG } = await import('../server/images.js');
+  const b = toBlocks('Intro\n\n![The join page](kudo:meeting-join-page)\n\n- one\n- two\n\n![Nothing](kudo:not-a-picture)');
+  assert.deepEqual(b.filter((x) => x.type === 'image').map((x) => x.ref), ['kudo:meeting-join-page', 'kudo:not-a-picture']);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const resolve = imageResolver([{ kind: 'image', name: 'rack.png', data: png }]);
+  assert.equal(resolve('kudo:meeting-join-page').kind, 'screenshot');
+  assert.equal(resolve('upload:1').width, 1);
+  assert.equal(resolve('kudo:not-a-picture'), null);
+  assert.equal(imageUrl('kudo:mobile-link-phone'), '/api/images/mobile-link-phone');
+  assert.ok(CATALOG.length >= 30);
+  const html = await sectionHtml('![Join <b>](kudo:meeting-join-page)', { docId: 7 });
+  assert.ok(html.includes('<figure class="picture screenshot">') && html.includes('alt="Join &lt;b&gt;"'));
+  const spec = { title: 'Pictures', doc_type: 'Attendee one-pager', language: 'English', sections: [{ heading: 'Join', markdown: '![Phone](kudo:mobile-link-phone)\n\n- Scan\n- Listen\n\n![Rack](upload:1)' }] };
+  const pdf = await toPdf(spec, { image: resolve });
+  assert.equal(pdf.subarray(0, 4).toString(), '%PDF');
+  const docx = await toDocx(spec, { image: resolve });
+  const JSZip = (await import('jszip')).default;
+  const z = await JSZip.loadAsync(docx);
+  assert.ok(Object.keys(z.files).some((n) => /word\/media\/kk_pic\d+\.png/.test(n)));
+  assert.ok((await z.file('word/fontTable.xml').async('string')).includes('w:name="Martel"'));
+  const pptx = await toPptx(spec, { image: resolve });
+  const zp = await JSZip.loadAsync(pptx);
+  assert.ok(Object.keys(zp.files).filter((n) => n.startsWith('ppt/media/')).length >= 3);
+});

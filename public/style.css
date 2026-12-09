@@ -220,3 +220,18 @@ mark.confirm { background: linear-gradient(transparent 12%, var(--marker) 12%, v
   .options, .libform .two { grid-template-columns: 1fr; }
   .nav a { padding: 8px; font-size: 14px; }
 }
+
+/* Download bar: always at the top of the document, so exports are found without scrolling */
+.download-bar { position: sticky; top: 64px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -8px 0 20px; padding: 10px 12px; background: var(--sheet); border: 1px solid var(--line); border-radius: 12px; }
+.download-label { font-weight: 800; margin-right: 4px; }
+
+/* Pictures in the preview, framed like the exports */
+figure.picture { margin: 18px auto 22px; text-align: center; }
+figure.picture img { max-width: 100%; max-height: 420px; height: auto; display: inline-block; }
+figure.picture.photo img, figure.picture.portrait img { border: 1.5px solid #231F20; border-radius: 14px; box-shadow: 7px 7px 0 0 #C8E2F3, 7px 7px 0 1.5px #231F20; }
+figure.picture.screenshot img { border: 1px solid #B7C3CB; box-shadow: 4px 4px 0 #E3E8EC; }
+figure.picture.portrait img { max-height: 240px; }
+figure.picture.diagram img { max-height: 620px; }
+figure.picture figcaption { font-size: 13px; color: var(--ink-2); margin-top: 10px; }
+.missing-picture { color: var(--rose); font-size: 14px; }
+.picture-pick { width: 100%; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--sheet); color: var(--ink); }

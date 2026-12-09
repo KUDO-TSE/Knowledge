@@ -19,6 +19,7 @@ import { diagramSvg, svgToPng } from './diagram.js';
 import { toDocx } from './export-docx.js';
 import { toPdf, pdfSupports } from './export-pdf.js';
 import { toPptx } from './export-pptx.js';
+import { imageResolver, libraryFile, CATALOG } from './images.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const app = express();
@@ -76,7 +77,7 @@ async function view(d, req) {
   return {
     id: d.id, status: d.status, title: d.title, docType: d.doc_type, language: d.language, audience: d.audience, prompt: d.prompt,
     plan: d.plan, answers: d.answers, error: d.error, createdAt: d.created_at, updatedAt: d.updated_at, mine: d.user_id === req.user.id, canEdit: canEdit(req, d),
-    spec: spec ? { ...spec, sections: await Promise.all(spec.sections.map(async (s) => ({ ...s, html: await sectionHtml(s.markdown) }))) } : null,
+    spec: spec ? { ...spec, sections: await Promise.all(spec.sections.map(async (s) => ({ ...s, html: await sectionHtml(s.markdown, { docId: d.id }) }))) } : null,
     toConfirm: spec ? confirmCount(spec) : 0,
     pdfOk: spec ? pdfSupports(spec) : true,
     sources: (d.sources || []).map((s) => ({ id: s.id, origin: s.origin, title: s.title, url: s.url, excerpt: s.text.slice(0, 600) })),
@@ -195,12 +196,13 @@ app.get('/api/docs/:id/export/:format', requireAuth, wrap(async (req, res) => {
   if (!d.spec) return res.status(400).json({ error: 'There is nothing to export yet.' });
   const f = req.params.format; const spec = d.spec;
   await audit(req.user.id, 'doc.export', `${d.id} ${f}`);
-  if (f === 'docx') return sendFile(res, await toDocx(spec), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', fileName(spec.title, 'docx'));
+  const ctx = { image: imageResolver(await docFiles(d.id)) };
+  if (f === 'docx') return sendFile(res, await toDocx(spec, ctx), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', fileName(spec.title, 'docx'));
   if (f === 'pdf') {
     if (!pdfSupports(spec)) return res.status(400).json({ error: 'PDF export doesn\'t support this script yet. Export to Word, then save as PDF from Word.' });
-    return sendFile(res, await toPdf(spec), 'application/pdf', fileName(spec.title, 'pdf'));
+    return sendFile(res, await toPdf(spec, ctx), 'application/pdf', fileName(spec.title, 'pdf'));
   }
-  if (f === 'pptx') return sendFile(res, await toPptx(spec), 'application/vnd.openxmlformats-officedocument.presentationml.presentation', fileName(spec.title, 'pptx'));
+  if (f === 'pptx') return sendFile(res, await toPptx(spec, ctx), 'application/vnd.openxmlformats-officedocument.presentationml.presentation', fileName(spec.title, 'pptx'));
   if (f === 'md') return sendFile(res, Buffer.from(`# ${spec.title}\n\n${spec.subtitle ? `${spec.subtitle}\n\n` : ''}${spec.sections.map((s) => `## ${s.heading}\n\n${s.markdown}`).join('\n\n')}\n`), 'text/markdown; charset=utf-8', fileName(spec.title, 'md'));
   if (f === 'svg' || f === 'png') {
     const diagrams = spec.sections.flatMap((s) => toBlocks(s.markdown).filter((b) => b.type === 'diagram'));
@@ -212,6 +214,22 @@ app.get('/api/docs/:id/export/:format', requireAuth, wrap(async (req, res) => {
     return sendFile(res, svgToPng(svg, 2400).png, 'image/png', fileName(base, 'png'));
   }
   res.status(400).json({ error: 'Unknown format.' });
+}));
+
+// ---------- Pictures: the KUDO image library and the images attached to a request ----------
+app.get('/api/images', requireAuth, (req, res) => res.json({ images: CATALOG.map(({ id, title, kind, description }) => ({ id, title, kind, description })) }));
+app.get('/api/images/:id', requireAuth, (req, res) => {
+  const file = libraryFile(req.params.id);
+  if (!file) return res.status(404).json({ error: 'No such picture.' });
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.sendFile(file);
+});
+app.get('/api/docs/:id/uploads/:n', requireAuth, wrap(async (req, res) => {
+  const d = await getDoc(req, res); if (!d) return;
+  const img = imageResolver(await docFiles(d.id))(`upload:${Number(req.params.n)}`);
+  if (!img) return res.status(404).json({ error: 'No such picture.' });
+  res.set({ 'Content-Type': img.type === 'png' ? 'image/png' : 'image/jpeg', 'Cache-Control': 'private, max-age=3600' });
+  res.send(img.data);
 }));
 
 // ---------- Library of validated documents (admins add, everyone's documents use them) ----------

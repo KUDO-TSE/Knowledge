@@ -33,11 +33,19 @@ and Meeting Services first.
 4. **Edit and export**: `server/markdown.js` turns Markdown into blocks shared by the preview (`html.js`), Word
    (`export-docx.js`), PDF (`export-pdf.js`) and PowerPoint (`export-pptx.js`). `diagram.js` lays diagrams out with
    ELK and renders SVG in the KUDO palette, and PNG through resvg with the bundled Plus Jakarta Sans.
-   - Word is written into KUDO's own Document template 2026 (`server/assets/`): cover, page artwork, footer, embedded
-     fonts and styles come from the template.
-   - PDF mirrors that template (same artwork, Plus Jakarta Sans, contents page with page numbers from 6 sections).
-     One-pagers, checklists and flyers use the KUDO one-pager layout (light blue bands, Martel Bold title).
-   - PowerPoint uses the KUDO Basic Template artwork, Martel titles and Gordita text. Source markers stay in the app; exports
+   - Every export follows KUDO's collateral (Hybrid Meetings, Mobile Link, Security Features Overview, On-site
+     Technical Specifications): light blue header band with a Martel Bold title, Martel section headings, Plus Jakarta
+     Sans text, grey note boxes, framed photos, light blue footer band with the KUDO logo. Long documents open on the
+     KUDO cover (light blue top, KUDO pattern, yellow www.kudo.ai pill). One-pagers put short sections side by side.
+   - PDF is drawn with pdfkit. Word keeps the Document template 2026 package (fonts, styles) with the collateral
+     artwork (`server/assets/word-*.png`) and embeds Martel Bold. PowerPoint follows the how-to decks: Martel titles,
+     text on the left, the picture on the right.
+5. **Pictures**: `server/images.js` and `data/images.json` list the KUDO image library (`server/assets/images/`):
+   product screenshots, Teams screens, Mobile Link phones, event photos and the illustrated hybrid setups, taken from
+   KUDO collateral (no client logos). The prompt lists them; the model places them as `![Caption](kudo:id)`, and
+   attached images as `![Caption](upload:1)`. A picture followed by a list is laid out side by side. Authors can
+   insert a library picture from the section editor. To add a picture: put the file in `server/assets/images/` and
+   describe it in `data/images.json` (id, kind: screenshot, product, photo, portrait, illustration or diagram). Source markers stay in the app; exports
    drop them. "To confirm" items stay highlighted in exports so nobody sends one by mistake.
 
 ## Accounts
