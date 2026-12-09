@@ -29,18 +29,19 @@ function list(items) {
   return html;
 }
 
-export function blocksHtml(blocks) {
+export async function blocksHtml(blocks) {
   let diagram = 0;
-  return blocks.map((b) => {
+  const parts = await Promise.all(blocks.map(async (b) => {
     if (b.type === 'heading') return `<h4>${runs(b.runs)}</h4>`;
     if (b.type === 'para') return `<p>${runs(b.runs)}</p>`;
     if (b.type === 'list') return list(b.items);
     if (b.type === 'table') return `<div class="table-wrap"><table><thead><tr>${b.header.map((c) => `<th>${runs(c)}</th>`).join('')}</tr></thead><tbody>${b.rows.map((r) => `<tr>${r.map((c) => `<td>${runs(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-    if (b.type === 'callout') return `<aside class="callout ${b.variant}"><span class="callout-label">${{ note: 'Note', tip: 'Tip', warning: 'Warning' }[b.variant] || 'Note'}</span>${blocksHtml(b.blocks)}</aside>`;
-    if (b.type === 'diagram') return `<figure class="diagram" data-diagram="${diagram++}">${diagramSvg(b.raw, { aspect: 1.9 })}</figure>`;
+    if (b.type === 'callout') return `<aside class="callout ${b.variant}"><span class="callout-label">${{ note: 'Note', tip: 'Tip', warning: 'Warning' }[b.variant] || 'Note'}</span>${await blocksHtml(b.blocks)}</aside>`;
+    if (b.type === 'diagram') return `<figure class="diagram" data-diagram="${diagram++}">${await diagramSvg(b.raw, { aspect: 1.4 })}</figure>`;
     if (b.type === 'code') return `<pre><code>${esc(b.text)}</code></pre>`;
     return '';
-  }).join('\n');
+  }));
+  return parts.join('\n');
 }
 
-export const sectionHtml = (md) => blocksHtml(toBlocks(md));
+export const sectionHtml = async (md) => blocksHtml(toBlocks(md));

@@ -160,7 +160,9 @@ function writing(doc) {
 async function docPage(id) {
   clearTimeout(poll);
   let doc;
+  const at = location.hash;
   try { ({ doc } = await api(`/api/docs/${id}`)); } catch (x) { return render(shell('docs', h('div', { class: 'col' }, h('div', { class: 'err' }, x.message)))); }
+  if (location.hash !== at) return; // the person moved on while this loaded
   if (doc.status === 'generating') { writing(doc); poll = setTimeout(() => { if (location.hash === `#/doc/${id}`) docPage(id); }, 4000); return; }
   if (doc.status === 'failed' || !doc.spec) {
     return render(shell('docs', h('div', { class: 'col' }, h('h1', {}, doc.title), h('div', { class: 'err' }, doc.error || 'This document could not be written.'),
@@ -271,7 +273,7 @@ function drawDoc(doc) {
     rail)));
   fit(title);
   // A wide drawing keeps readable text: it scrolls sideways instead of shrinking below 70% of its size.
-  document.querySelectorAll('figure.diagram svg').forEach((svg) => { svg.style.minWidth = `${Math.round(Number(svg.getAttribute('width')) * 0.7)}px`; });
+  document.querySelectorAll('figure.diagram svg').forEach((svg) => { svg.style.minWidth = `${Math.min(1400, Math.round(Number(svg.getAttribute('width')) * 0.55))}px`; });
   document.querySelectorAll('.src').forEach((b) => b.addEventListener('click', () => {
     const li = document.getElementById(`src-${b.dataset.src}`); if (!li) return;
     document.querySelectorAll('.sources li.lit').forEach((x) => x.classList.remove('lit'));

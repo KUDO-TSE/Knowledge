@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import PDFDocument from 'pdfkit';
 import { toBlocks, exportRuns } from './markdown.js';
-import { diagramSvg, svgToPng, BRAND } from './diagram.js';
+import { diagramImages, BRAND } from './diagram.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOGO = fs.readFileSync(path.join(ROOT, 'public', 'kudo-logo-navy.png'));
@@ -19,7 +19,8 @@ export function pdfSupports(spec) {
   return !/[֐-ࣿ฀-๿ᄀ-ᇿ　-鿿가-힯豈-﫿]/.test(text);
 }
 
-export function toPdf(spec) {
+export async function toPdf(spec) {
+  const images = await diagramImages(spec, toBlocks, { aspect: 1.5, width: 2000 });
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', margins: M, bufferPages: true, info: { Title: spec.title, Creator: 'KUDO Knowledge' } });
     const chunks = [];
@@ -96,7 +97,7 @@ export function toPdf(spec) {
           for (const p of paras) write(p, { x: M.left + 16, width: W - 30, gap: 4 });
           doc.y = y + h + 8;
         } else if (b.type === 'diagram') {
-          const { png, width, height } = svgToPng(diagramSvg(b.raw, { aspect: 1.5 }), 2000);
+          const { png, width, height } = images.get(b.raw);
           let w = W; let h = (height / width) * w;
           const maxH = (doc.page.height - M.top - M.bottom) * 0.62;
           if (h > maxH) { h = maxH; w = (width / height) * h; }

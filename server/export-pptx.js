@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import PptxGenJS from 'pptxgenjs';
 import { toBlocks, exportRuns } from './markdown.js';
-import { diagramSvg, svgToPng } from './diagram.js';
+import { diagramImages } from './diagram.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOGO_NAVY = `data:image/png;base64,${fs.readFileSync(path.join(ROOT, 'public', 'kudo-logo-navy.png')).toString('base64')}`;
@@ -21,6 +21,7 @@ const textRuns = (rs, base = {}) => exportRuns(rs).map((r) => ({
 const lines = (s, per = 95) => Math.max(1, Math.ceil(s.length / per));
 
 export async function toPptx(spec) {
+  const images = await diagramImages(spec, toBlocks, { aspect: 2.2, width: 2400 });
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_WIDE'; // 13.33 x 7.5 in
   pptx.title = spec.title;
@@ -73,7 +74,7 @@ export async function toPptx(spec) {
     for (const o of objects) {
       if (o.type === 'diagram') {
         const s = newSlide(sec.heading);
-        const { png, width, height } = svgToPng(diagramSvg(o.raw, { aspect: 2.2 }), 2400);
+        const { png, width, height } = images.get(o.raw);
         let w = 12.1; let h = (height / width) * w;
         if (h > 5.5) { h = 5.5; w = (width / height) * h; }
         s.addImage({ data: `data:image/png;base64,${png.toString('base64')}`, x: 0.6 + (12.1 - w) / 2, y: 1.3, w, h });

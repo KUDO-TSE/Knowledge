@@ -28,19 +28,19 @@ test('callouts, tables, lists and diagrams are recognised', () => {
   assert.match(callout.blocks[0].runs[0].text, /^Never/);
 });
 
-test('preview HTML escapes what Claude writes', () => {
-  const html = sectionHtml('<script>alert(1)</script> **x** [link](javascript:alert(1))');
+test('preview HTML escapes what Claude writes', async () => {
+  const html = await sectionHtml('<script>alert(1)</script> **x** [link](javascript:alert(1))');
   assert.ok(!html.includes('<script>'));
   assert.ok(!/href="javascript/.test(html));
-  assert.ok(!sectionHtml('[x](javascript:alert(1))').includes('href'));
+  assert.ok(!(await sectionHtml('[x](javascript:alert(1))')).includes('href'));
 });
 
-test('diagram: bad JSON and unknown nodes are handled', () => {
+test('diagram: bad JSON and unknown nodes are handled', async () => {
   assert.ok(parseDiagram('{oops').error);
   const { spec } = parseDiagram({ nodes: [{ id: 'a', label: 'A' }], edges: [{ from: 'a', to: 'zzz' }] });
   assert.equal(spec.edges.length, 0);
-  assert.match(diagramSvg('{oops'), /can't be drawn/);
-  const svg = diagramSvg(SPEC.sections[3].markdown.split('\n').slice(1, -1).join('\n'));
+  assert.match(await diagramSvg('{oops'), /can't be drawn/);
+  const svg = await diagramSvg(SPEC.sections[3].markdown.split('\n').slice(1, -1).join('\n'));
   assert.match(svg, /<svg/);
   assert.ok(svgToPng(svg, 800).png.length > 1000);
 });
@@ -53,6 +53,12 @@ test('retrieval finds the onsite course for a Mobile Link request', () => {
 
 test('writing guard removes em dashes and the internal Mobile Link name', () => {
   assert.equal(_clean({ a: ['Use the WebLink \u2014 always'] }).a[0], 'Use the Mobile Link, always');
+});
+
+test('two-way links merge into one double-headed link', async () => {
+  const svg = await diagramSvg({ nodes: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], edges: [{ from: 'a', to: 'b', label: 'x' }, { from: 'b', to: 'a', label: 'y' }] });
+  assert.equal((svg.match(/marker-start=/g) || []).length, 1);
+  assert.match(svg, /x \/ y/);
 });
 
 test('exports build valid files', async () => {

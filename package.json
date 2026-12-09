@@ -15,12 +15,12 @@
     "sync:academy": "node scripts/sync-academy.mjs"
   },
   "dependencies": {
-    "@dagrejs/dagre": "^3.1.4",
     "@resvg/resvg-js": "^2.6.2",
     "bcryptjs": "^3.0.3",
     "compression": "^1.8.2",
     "connect-pg-simple": "^10.0.0",
     "docx": "^9.16.2",
+    "elkjs": "^0.12.2",
     "express": "^4.22.3",
     "express-rate-limit": "^8.7.5",
     "express-session": "^1.19.0",

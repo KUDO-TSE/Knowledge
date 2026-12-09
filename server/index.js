@@ -71,12 +71,12 @@ async function getDoc(req, res, { edit = false } = {}) {
 }
 const docFiles = async (id) => (await q('SELECT name,kind,media_type,text,data FROM knowledge.files WHERE document_id=$1 ORDER BY id', [id])).rows;
 
-function view(d, req) {
+async function view(d, req) {
   const spec = d.spec;
   return {
     id: d.id, status: d.status, title: d.title, docType: d.doc_type, language: d.language, audience: d.audience, prompt: d.prompt,
     plan: d.plan, answers: d.answers, error: d.error, createdAt: d.created_at, updatedAt: d.updated_at, mine: d.user_id === req.user.id, canEdit: canEdit(req, d),
-    spec: spec ? { ...spec, sections: spec.sections.map((s) => ({ ...s, html: sectionHtml(s.markdown) })) } : null,
+    spec: spec ? { ...spec, sections: await Promise.all(spec.sections.map(async (s) => ({ ...s, html: await sectionHtml(s.markdown) }))) } : null,
     toConfirm: spec ? confirmCount(spec) : 0,
     pdfOk: spec ? pdfSupports(spec) : true,
     sources: (d.sources || []).map((s) => ({ id: s.id, origin: s.origin, title: s.title, url: s.url, excerpt: s.text.slice(0, 600) })),
@@ -108,7 +108,7 @@ app.post('/api/docs', requireAuth, aiLimiter, upload.array('files', 8), wrap(asy
     [req.user.id, planned.title, planned.doc_type, planned.language, planned.audience, prompt, planned])).rows[0];
   for (const f of files) await q('INSERT INTO knowledge.files (document_id,name,kind,media_type,text,data) VALUES ($1,$2,$3,$4,$5,$6)', [d.id, f.name, f.kind, f.media_type || null, f.text || null, f.data || null]);
   await audit(req.user.id, 'doc.plan', `${d.id} ${planned.doc_type}`);
-  res.json({ doc: view(d, req) });
+  res.json({ doc: await view(d, req) });
 }));
 
 // Step 2: write it. Runs in the background; the page polls GET /api/docs/:id.
@@ -135,7 +135,7 @@ app.post('/api/docs/:id/generate', requireAuth, aiLimiter, wrap(async (req, res)
 app.get('/api/docs/:id', requireAuth, wrap(async (req, res) => {
   const d = await getDoc(req, res); if (!d) return;
   if (d.status !== 'ready' && !canEdit(req, d)) return res.status(404).json({ error: 'This document doesn\'t exist.' });
-  res.json({ doc: view(d, req) });
+  res.json({ doc: await view(d, req) });
 }));
 
 // Edits by the author: title, subtitle, section headings and Markdown, section order.
@@ -151,7 +151,7 @@ app.put('/api/docs/:id', requireAuth, wrap(async (req, res) => {
     spec.sections = b.sections.slice(0, 60).map((s) => ({ heading: String(s.heading || 'Untitled section').slice(0, 200), markdown: String(s.markdown || '').slice(0, 60000) }));
   }
   const r = (await q('UPDATE knowledge.documents SET spec=$2, title=$3, updated_at=now() WHERE id=$1 RETURNING *', [d.id, spec, spec.title])).rows[0];
-  res.json({ doc: view(r, req) });
+  res.json({ doc: await view(r, req) });
 }));
 
 app.post('/api/docs/:id/sections/:i/rewrite', requireAuth, aiLimiter, wrap(async (req, res) => {
@@ -164,7 +164,7 @@ app.post('/api/docs/:id/sections/:i/rewrite', requireAuth, aiLimiter, wrap(async
   fresh.sections[i] = { heading: s.heading || fresh.sections[i].heading, markdown: s.markdown };
   const r = (await q('UPDATE knowledge.documents SET spec=$2, updated_at=now() WHERE id=$1 RETURNING *', [d.id, fresh])).rows[0];
   await audit(req.user.id, 'doc.rewrite', `${d.id}#${i}`);
-  res.json({ doc: view(r, req) });
+  res.json({ doc: await view(r, req) });
 }));
 
 app.post('/api/docs/:id/duplicate', requireAuth, wrap(async (req, res) => {
@@ -173,7 +173,7 @@ app.post('/api/docs/:id/duplicate', requireAuth, wrap(async (req, res) => {
   const spec = { ...d.spec, title: `${d.spec.title} (copy)` };
   const r = (await q(`INSERT INTO knowledge.documents (user_id,status,title,doc_type,language,audience,prompt,plan,answers,spec,sources)
     VALUES ($1,'ready',$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`, [req.user.id, spec.title, d.doc_type, d.language, d.audience, d.prompt, d.plan, JSON.stringify(d.answers), spec, JSON.stringify(d.sources)])).rows[0];
-  res.json({ doc: view(r, req) });
+  res.json({ doc: await view(r, req) });
 }));
 
 // Deleting is always the author's explicit choice (confirmed in the page).
@@ -206,7 +206,7 @@ app.get('/api/docs/:id/export/:format', requireAuth, wrap(async (req, res) => {
     const diagrams = spec.sections.flatMap((s) => toBlocks(s.markdown).filter((b) => b.type === 'diagram'));
     const n = Number(req.query.diagram || 0);
     if (!diagrams[n]) return res.status(400).json({ error: 'This document has no diagram to export.' });
-    const svg = diagramSvg(diagrams[n].raw, { aspect: 1.8 });
+    const svg = await diagramSvg(diagrams[n].raw, { aspect: 1.4 });
     const base = `${spec.title}${diagrams.length > 1 ? ` diagram ${n + 1}` : ''}`;
     if (f === 'svg') return sendFile(res, Buffer.from(svg), 'image/svg+xml', fileName(base, 'svg'));
     return sendFile(res, svgToPng(svg, 2400).png, 'image/png', fileName(base, 'png'));

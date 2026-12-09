@@ -7,7 +7,7 @@ import {
   Paragraph, ShadingType, LineRuleType, Table, TableCell, TableRow, TextRun, WidthType, ExternalHyperlink,
 } from 'docx';
 import { toBlocks, exportRuns } from './markdown.js';
-import { diagramSvg, svgToPng } from './diagram.js';
+import { diagramImages } from './diagram.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOGO = fs.readFileSync(path.join(ROOT, 'public', 'kudo-logo-navy.png'));
@@ -25,9 +25,8 @@ const runs = (rs, base = {}) => exportRuns(rs).flatMap((r) => {
   });
 });
 
-function diagramImage(raw) {
-  const svg = diagramSvg(raw, { aspect: 1.5 });
-  const { png, width, height } = svgToPng(svg, 2000);
+function diagramImage(raw, ctx) {
+  const { png, width, height } = ctx.images.get(raw);
   let w = 600; let h = Math.round((height / width) * w);
   if (h > 560) { w = Math.round((width / height) * 560); h = 560; } // keeps the heading and the drawing on one page
   return new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 120, after: 200 }, children: [new ImageRun({ type: 'png', data: png, transformation: { width: w, height: h } })] });
@@ -73,7 +72,7 @@ function blocks(list, out, ctx) {
           children: [...(i ? [] : [new TextRun({ text: `${label}: `, bold: true, font: FONT, color: warn ? C.coral : C.blue })]), ...runs(rs)],
         }));
       });
-    } else if (b.type === 'diagram') out.push(diagramImage(b.raw));
+    } else if (b.type === 'diagram') out.push(diagramImage(b.raw, ctx));
     else if (b.type === 'code') b.text.split('\n').forEach((l) => out.push(new Paragraph({ shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F4F5F7' }, children: [new TextRun({ text: l || ' ', font: 'Consolas', size: 18 })] })));
   }
 }
@@ -81,7 +80,7 @@ function blocks(list, out, ctx) {
 const numbered = (reference) => ({ reference, levels: [0, 1, 2].map((level) => ({ level, format: [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN][level], text: `%${level + 1}.`, alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 400 + level * 360, hanging: 320 } } } })) });
 
 export async function toDocx(spec) {
-  const ctx = { lists: 0, numbering: [] };
+  const ctx = { lists: 0, numbering: [], images: await diagramImages(spec, toBlocks, { aspect: 1.5, width: 2000 }) };
   const body = [];
   body.push(new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: spec.title })] }));
   if (spec.subtitle) body.push(new Paragraph({ spacing: { after: 120 }, children: [new TextRun({ text: spec.subtitle, color: C.grey, size: 26, font: FONT })] }));

@@ -1,6 +1,6 @@
 // Diagram JSON (written by Claude in a ```diagram block) -> SVG, laid out with dagre, in the KUDO corporate colors.
 // PNG comes from the same SVG through resvg with the bundled Nunito fonts, so text renders the same on any server.
-import dagre from '@dagrejs/dagre';
+import ELK from 'elkjs/lib/elk.bundled.js';
 import { Resvg } from '@resvg/resvg-js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,88 +50,116 @@ const NODE_W = 200;
 /**
  * Draw a diagram. `aspect` is the width/height ratio the page prefers (portrait document 1.5, slide 2.2): when the
  * written direction gives a drawing far wider or taller than that, the other direction is tried and the closer one kept.
+ * Layout by ELK (layered, orthogonal links, zones kept together). Async: ELK runs as a promise.
  */
-export function diagramSvg(raw, { aspect = 0 } = {}) {
+export async function diagramSvg(raw, { aspect = 0 } = {}) {
   const { spec, error } = parseDiagram(raw);
   if (error) return errorSvg(error);
-  const first = draw(spec);
+  const first = await draw(spec);
   if (!aspect || spec.nodes.length < 4) return first.svg;
-  const other = draw({ ...spec, direction: spec.direction === 'LR' ? 'TB' : 'LR' });
+  const other = await draw({ ...spec, direction: spec.direction === 'LR' ? 'TB' : 'LR' });
   const off = (d) => Math.abs(Math.log(d.w / d.h / aspect));
-  return off(other) + 0.35 < off(first) ? other.svg : first.svg;
+  return off(other) + 0.15 < off(first) ? other.svg : first.svg;
 }
 
-function draw(spec) {
-  const g = new dagre.graphlib.Graph({ compound: true, multigraph: true });
-  g.setGraph({ rankdir: spec.direction, nodesep: 56, ranksep: 100, edgesep: 20, marginx: 30, marginy: 44 });
-  g.setDefaultEdgeLabel(() => ({}));
+// a->b and b->a become one link with arrows at both ends and both labels.
+function mergeReciprocal(edges) {
+  const out = [];
+  for (const e of edges) {
+    const back = out.find((x) => !x.both && x.from === e.to && x.to === e.from);
+    if (back) { back.both = true; back.label = [back.label, e.label].filter(Boolean).join(' / '); if (back.kind !== e.kind) back.kind = 'data'; } else out.push({ ...e });
+  }
+  return out;
+}
+
+const elk = new ELK();
+
+async function draw(spec) {
+  const edges = mergeReciprocal(spec.edges);
   const groupIds = new Set(spec.groups.map((x) => String(x.id)));
-  for (const gr of spec.groups) g.setNode(`g:${gr.id}`, { label: gr.label, paddingTop: 34, paddingLeft: 16, paddingRight: 16, paddingBottom: 16 });
-  for (const n of spec.nodes) {
+  const nodeOf = new Map();
+  const node = (n) => {
     const label = wrap(n.label || n.id, NODE_W - 28, 14, true);
     const detail = n.detail ? wrap(n.detail, NODE_W - 28, 11.5, false, 3) : [];
     const height = 26 + label.length * 18 + (detail.length ? 6 + detail.length * 15 : 0) + 8;
-    g.setNode(String(n.id), { width: NODE_W, height, n, label, detail });
-    if (n.group && groupIds.has(String(n.group))) g.setParent(String(n.id), `g:${n.group}`);
-  }
-  spec.edges.forEach((e, i) => {
-    const label = e.label ? wrap(e.label, 150, 11, false, 2) : [];
-    g.setEdge(String(e.from), String(e.to), { e, label, width: label.length ? 156 : 0, height: label.length * 14, labelpos: 'c' }, `e${i}`);
-  });
-  dagre.layout(g);
+    nodeOf.set(String(n.id), { n, label, detail });
+    return { id: String(n.id), width: NODE_W, height };
+  };
+  const loose = spec.nodes.filter((n) => !(n.group && groupIds.has(String(n.group)))).map(node);
+  const groups = spec.groups.map((g) => ({
+    id: `g:${g.id}`, label: g.label,
+    layoutOptions: { 'elk.padding': '[top=44,left=18,bottom=18,right=18]' },
+    children: spec.nodes.filter((n) => String(n.group) === String(g.id)).map(node),
+  })).filter((g) => g.children.length);
+  const graph = {
+    id: 'root',
+    layoutOptions: {
+      'elk.algorithm': 'layered', 'elk.direction': spec.direction === 'TB' ? 'DOWN' : 'RIGHT',
+      'elk.hierarchyHandling': 'INCLUDE_CHILDREN', 'elk.edgeRouting': 'ORTHOGONAL',
+      'elk.spacing.nodeNode': '36', 'elk.layered.spacing.nodeNodeBetweenLayers': '64', 'elk.spacing.edgeNode': '20',
+      'elk.spacing.edgeEdge': '14', 'elk.spacing.edgeLabel': '4', 'elk.layered.spacing.edgeNodeBetweenLayers': '24',
+      'elk.edgeLabels.placement': 'CENTER', 'elk.padding': '[top=20,left=24,bottom=20,right=24]',
+      'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX', 'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+    },
+    children: [...loose, ...groups],
+    edges: edges.map((e, i) => {
+      const label = e.label ? wrap(e.label, 150, 11, false, 2) : [];
+      return { id: `e${i}`, sources: [String(e.from)], targets: [String(e.to)], e, lines: label,
+        labels: label.length ? [{ text: label.join(' '), width: Math.max(...label.map((l) => l.length)) * charW(11) + 12, height: label.length * 14 + 6 }] : [] };
+    }),
+  };
+  const res = await elk.layout(graph);
 
-  const kinds = [...new Set(spec.edges.map((e) => (EDGE[e.kind] ? e.kind : 'data')))];
-  const gw = g.graph().width; const gh = g.graph().height;
+  // Absolute positions: children are placed relative to their zone.
+  const abs = new Map([['root', { x: 0, y: 0 }]]);
+  const zones = [];
+  for (const c of res.children) {
+    abs.set(c.id, { x: c.x, y: c.y, w: c.width, h: c.height });
+    if (c.children) { zones.push(c); for (const k of c.children) abs.set(k.id, { x: c.x + k.x, y: c.y + k.y, w: k.width, h: k.height }); }
+  }
+
   const titleH = spec.title ? 36 : 0;
+  const kinds = [...new Set(edges.map((e) => (EDGE[e.kind] ? e.kind : 'data')))];
   const legendH = kinds.length ? 40 : 0;
-  const W = Math.max(gw, 420); const H = gh + titleH + legendH;
+  const W = Math.max(res.width, 420); const H = res.height + titleH + legendH;
   const out = [];
   out.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="Nunito, Arial, sans-serif">`);
   out.push(`<rect width="${W}" height="${H}" fill="#FFFFFF"/>`);
-  out.push(`<defs>${Object.entries(EDGE).map(([k, v]) => `<marker id="arrow-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${v.color}"/></marker>`).join('')}</defs>`);
-  if (spec.title) out.push(`<text x="24" y="30" font-size="18" font-weight="800" fill="${BRAND.navy}">${esc(spec.title)}</text>`);
+  out.push(`<defs>${Object.entries(EDGE).map(([k, v]) => `<marker id="end-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${v.color}"/></marker><marker id="start-${k}" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" fill="${v.color}"/></marker>`).join('')}</defs>`);
+  if (spec.title) out.push(`<text x="24" y="28" font-size="18" font-weight="800" fill="${BRAND.navy}">${esc(spec.title)}</text>`);
   out.push(`<g transform="translate(0,${titleH})">`);
-  for (const gr of spec.groups) {
-    // The zone box is drawn around its nodes with room for its label (dagre's own compound box is too tight).
-    const kids = (g.children(`g:${gr.id}`) || []).map((k) => g.node(k)).filter((k) => k?.n);
-    if (!kids.length) continue;
-    const x0 = Math.min(...kids.map((k) => k.x - k.width / 2)) - 16; const x1 = Math.max(...kids.map((k) => k.x + k.width / 2)) + 16;
-    const y0 = Math.min(...kids.map((k) => k.y - k.height / 2)) - 34; const y1 = Math.max(...kids.map((k) => k.y + k.height / 2)) + 14;
-    out.push(`<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="14" fill="${BRAND.tint}" stroke="${BRAND.line}" stroke-dasharray="5 4"/>`);
-    out.push(`<text x="${x0 + 16}" y="${y0 + 22}" font-size="12" font-weight="800" letter-spacing="0.6" fill="${BRAND.blue}">${esc(String(gr.label || '').toUpperCase())}</text>`);
+  for (const z of zones) {
+    out.push(`<rect x="${z.x}" y="${z.y}" width="${z.width}" height="${z.height}" rx="14" fill="${BRAND.tint}" stroke="${BRAND.line}" stroke-dasharray="5 4"/>`);
+    out.push(`<text x="${z.x + 16}" y="${z.y + 24}" font-size="12" font-weight="800" letter-spacing="0.6" fill="${BRAND.blue}">${esc(String(z.label || '').toUpperCase())}</text>`);
   }
-  for (const id of g.edges()) {
-    const ed = g.edge(id); const kind = EDGE[ed.e.kind] ? ed.e.kind : 'data'; const st = EDGE[kind];
-    // Points run from source to target, without repeats (a zero-length last segment loses its arrowhead).
-    let pts = ed.points.filter((p, i, a) => !i || Math.hypot(p.x - a[i - 1].x, p.y - a[i - 1].y) > 0.5);
-    const tn = g.node(id.w);
-    if (tn && Math.hypot(pts[0].x - tn.x, pts[0].y - tn.y) < Math.hypot(pts[pts.length - 1].x - tn.x, pts[pts.length - 1].y - tn.y)) pts = pts.slice().reverse();
-    let d = `M${pts[0].x},${pts[0].y}`;
-    for (let i = 1; i < pts.length - 1; i++) {
-      const p = pts[i]; const nx = pts[i + 1];
-      d += ` Q${p.x},${p.y} ${(p.x + nx.x) / 2},${(p.y + nx.y) / 2}`;
+  const labels = [];
+  for (const ed of res.edges) {
+    const kind = EDGE[ed.e.kind] ? ed.e.kind : 'data'; const st = EDGE[kind];
+    const o = abs.get(ed.container) || { x: 0, y: 0 };
+    for (const sec of ed.sections || []) {
+      const pts = [sec.startPoint, ...(sec.bendPoints || []), sec.endPoint].map((p) => ({ x: p.x + o.x, y: p.y + o.y }));
+      out.push(`<path d="${rounded(pts)}" fill="none" stroke="${st.color}" stroke-width="2.2" stroke-linejoin="round" ${st.dash ? `stroke-dasharray="${st.dash}"` : ''} marker-end="url(#end-${kind})" ${ed.e.both ? `marker-start="url(#start-${kind})"` : ''}/>`);
     }
-    d += ` L${pts[pts.length - 1].x},${pts[pts.length - 1].y}`;
-    out.push(`<path d="${d}" fill="none" stroke="${st.color}" stroke-width="2.2" ${st.dash ? `stroke-dasharray="${st.dash}"` : ''} marker-end="url(#arrow-${kind})"/>`);
-    if (ed.label.length) {
-      const w = Math.max(...ed.label.map((l) => l.length)) * charW(11) + 12; const h = ed.label.length * 14 + 6;
-      out.push(`<rect x="${ed.x - w / 2}" y="${ed.y - h / 2}" width="${w}" height="${h}" rx="5" fill="#FFFFFF" stroke="${st.color}" stroke-width="1"/>`);
-      ed.label.forEach((l, i) => out.push(`<text x="${ed.x}" y="${ed.y - h / 2 + 15 + i * 14}" font-size="11" text-anchor="middle" fill="${BRAND.navy}">${esc(l)}</text>`));
-    }
+    for (const lb of ed.labels || []) labels.push({ x: lb.x + o.x, y: lb.y + o.y, w: lb.width, h: lb.height, lines: ed.lines, color: st.color });
   }
-  for (const id of g.nodes()) {
-    const b = g.node(id); if (!b?.n) continue;
-    const x = b.x - b.width / 2; const y = b.y - b.height / 2; const c = KIND[b.n.kind] || BRAND.navy;
-    out.push(`<rect x="${x}" y="${y}" width="${b.width}" height="${b.height}" rx="10" fill="#FFFFFF" stroke="${c}" stroke-width="1.6"/>`);
-    out.push(`<rect x="${x}" y="${y}" width="6" height="${b.height}" rx="3" fill="${c}"/>`);
-    out.push(`<text x="${x + 18}" y="${y + 18}" font-size="9.5" font-weight="800" letter-spacing="0.8" fill="${c}">${esc(String(b.n.kind || 'device').toUpperCase())}</text>`);
-    b.label.forEach((l, i) => out.push(`<text x="${x + 18}" y="${y + 38 + i * 18}" font-size="14" font-weight="800" fill="${BRAND.navy}">${esc(l)}</text>`));
-    const dy = y + 38 + b.label.length * 18 + 4;
-    b.detail.forEach((l, i) => out.push(`<text x="${x + 18}" y="${dy + i * 15}" font-size="11.5" fill="${BRAND.grey}">${esc(l)}</text>`));
+  for (const [id, info] of nodeOf) {
+    const b = abs.get(id); if (!b) continue;
+    const x = b.x; const y = b.y; const c = KIND[info.n.kind] || BRAND.navy;
+    out.push(`<rect x="${x}" y="${y}" width="${b.w}" height="${b.h}" rx="10" fill="#FFFFFF" stroke="${c}" stroke-width="1.6"/>`);
+    out.push(`<rect x="${x}" y="${y}" width="6" height="${b.h}" rx="3" fill="${c}"/>`);
+    out.push(`<text x="${x + 18}" y="${y + 18}" font-size="9.5" font-weight="800" letter-spacing="0.8" fill="${c}">${esc(String(info.n.kind || 'device').toUpperCase())}</text>`);
+    info.label.forEach((l, i) => out.push(`<text x="${x + 18}" y="${y + 38 + i * 18}" font-size="14" font-weight="800" fill="${BRAND.navy}">${esc(l)}</text>`));
+    const dy = y + 38 + info.label.length * 18 + 4;
+    info.detail.forEach((l, i) => out.push(`<text x="${x + 18}" y="${dy + i * 15}" font-size="11.5" fill="${BRAND.grey}">${esc(l)}</text>`));
+  }
+  // Labels last, so no line crosses their text.
+  for (const l of labels) {
+    out.push(`<rect x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" rx="5" fill="#FFFFFF" stroke="${l.color}" stroke-width="1"/>`);
+    l.lines.forEach((t, i) => out.push(`<text x="${l.x + l.w / 2}" y="${l.y + 15 + i * 14}" font-size="11" text-anchor="middle" fill="${BRAND.navy}">${esc(t)}</text>`));
   }
   out.push('</g>');
   if (kinds.length) {
-    let lx = 24; const ly = H - 18;
+    let lx = 24; const ly = H - 16;
     for (const k of kinds) {
       const st = EDGE[k];
       out.push(`<line x1="${lx}" y1="${ly - 4}" x2="${lx + 28}" y2="${ly - 4}" stroke="${st.color}" stroke-width="2.5" ${st.dash ? `stroke-dasharray="${st.dash}"` : ''}/>`);
@@ -143,6 +171,21 @@ function draw(spec) {
   return { svg: out.join('\n'), w: W, h: H };
 }
 
+// Orthogonal polyline with softened corners.
+function rounded(pts, r = 8) {
+  let d = `M${pts[0].x},${pts[0].y}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p = pts[i]; const a = pts[i - 1]; const b = pts[i + 1];
+    const la = Math.hypot(p.x - a.x, p.y - a.y); const lb = Math.hypot(b.x - p.x, b.y - p.y);
+    const k = Math.min(r, la / 2, lb / 2);
+    const p1 = { x: p.x - ((p.x - a.x) / (la || 1)) * k, y: p.y - ((p.y - a.y) / (la || 1)) * k };
+    const p2 = { x: p.x + ((b.x - p.x) / (lb || 1)) * k, y: p.y + ((b.y - p.y) / (lb || 1)) * k };
+    d += ` L${p1.x},${p1.y} Q${p.x},${p.y} ${p2.x},${p2.y}`;
+  }
+  const z = pts[pts.length - 1];
+  return `${d} L${z.x},${z.y}`;
+}
+
 function errorSvg(msg) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 90" width="520" height="90" font-family="Nunito, Arial, sans-serif"><rect width="520" height="90" rx="10" fill="#FFF4E5" stroke="#E7B66A"/><text x="20" y="38" font-size="15" font-weight="800" fill="#7A4B00">This diagram can't be drawn</text><text x="20" y="62" font-size="12" fill="#7A4B00">${esc(msg).slice(0, 80)}</text></svg>`;
 }
@@ -152,4 +195,13 @@ export function svgToPng(svg, width = 2000) {
   const r = new Resvg(svg, { fitTo: { mode: 'width', value: width }, font: { fontFiles: FONTS, loadSystemFonts: false, defaultFontFamily: 'Nunito' }, background: '#FFFFFF' });
   const img = r.render();
   return { png: img.asPng(), width: img.width, height: img.height };
+}
+
+/** Every diagram of a document as PNG, keyed by its JSON source, so the (synchronous) exporters can place them. */
+export async function diagramImages(spec, toBlocks, { aspect, width }) {
+  const map = new Map();
+  for (const s of spec.sections) for (const b of toBlocks(s.markdown)) {
+    if (b.type === 'diagram' && !map.has(b.raw)) map.set(b.raw, svgToPng(await diagramSvg(b.raw, { aspect }), width));
+  }
+  return map;
 }
