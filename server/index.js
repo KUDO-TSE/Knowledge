@@ -258,8 +258,9 @@ app.put('/api/library/:id', requireAdmin, wrap(async (req, res) => {
 
 app.get('/healthz', (req, res) => res.json({ ok: true }));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
-app.use(express.static(path.join(ROOT, 'public'), { index: 'index.html', maxAge: '1h' }));
-app.get('*', (req, res) => res.sendFile(path.join(ROOT, 'public', 'index.html')));
+// The app's own files are checked on every visit (ETag), so a deploy shows at once; fonts and images keep a cache.
+app.use(express.static(path.join(ROOT, 'public'), { index: 'index.html', maxAge: '1h', setHeaders: (res, file) => { if (/\.(html|js|css)$/.test(file)) res.setHeader('Cache-Control', 'no-cache'); } }));
+app.get('*', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(ROOT, 'public', 'index.html')); });
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
